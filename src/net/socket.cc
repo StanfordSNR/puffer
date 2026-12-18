@@ -1,6 +1,7 @@
 /* -*-mode:c++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <netinet/in.h>
 #include <linux/tcp.h>
 #include <linux/netfilter_ipv4.h>
@@ -263,6 +264,39 @@ void TCPSocket::verify_no_errors() const
     if ( socket_error ) {
         throw unix_error( "nonblocking socket", socket_error );
     }
+}
+
+void TCPSocket::set_abortive_close( void )
+{
+    linger lin {};
+    lin.l_onoff = 1;
+    lin.l_linger = 0;
+    setsockopt( SOL_SOCKET, SO_LINGER, lin );
+}
+
+void TCPSocket::set_timeout( const unsigned int timeout_ms )
+{
+    setsockopt( IPPROTO_TCP, TCP_USER_TIMEOUT, timeout_ms );
+
+    timeval tv {};
+    tv.tv_sec = static_cast<time_t>( timeout_ms / 1000 );
+    tv.tv_usec = static_cast<suseconds_t>( (timeout_ms % 1000) * 1000 );
+    setsockopt( SOL_SOCKET, SO_RCVTIMEO, tv );
+    setsockopt( SOL_SOCKET, SO_SNDTIMEO, tv );
+}
+
+void TCPSocket::set_keepalive( const int idle_s, const int interval_s,
+                               const int count )
+{
+    setsockopt( SOL_SOCKET, SO_KEEPALIVE, int( true ) );
+    setsockopt( IPPROTO_TCP, TCP_KEEPIDLE, idle_s );
+    setsockopt( IPPROTO_TCP, TCP_KEEPINTVL, interval_s );
+    setsockopt( IPPROTO_TCP, TCP_KEEPCNT, count );
+}
+
+void TCPSocket::shutdown_write( void )
+{
+    CheckSystemCall( "shutdown", ::shutdown( fd_num(), SHUT_WR ) );
 }
 
 void TCPSocket::set_congestion_control( const string & cc )

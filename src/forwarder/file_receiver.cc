@@ -3,6 +3,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <map>
+#include <vector>
 
 #include "util.hh"
 #include "strict_conversions.hh"
@@ -109,9 +110,15 @@ int main(int argc, char * argv[])
   uint64_t global_client_id = 0;
   map<uint64_t, Client> clients;
 
+  /* Clients whose connections have ended. The poller keeps a reference to a
+   * client's socket until the end of the current poll(), so the client must
+   * not be destroyed inside a callback; destroy it after poll() returns. */
+  vector<uint64_t> finished_clients;
+
   Poller poller;
   poller.add_action(Poller::Action(listening_socket, Direction::In,
-    [&poller, &listening_socket, &global_client_id, &clients]()->ResultType {
+    [&poller, &listening_socket, &global_client_id, &clients,
+     &finished_clients]()->ResultType {
       Address peer_addr;
       TCPSocket client_sock = listening_socket.accept(peer_addr);
 
@@ -140,8 +147,12 @@ int main(int argc, char * argv[])
       /* retrieve a client that doesn't go out of scope */
       Client & client = clients.at(client_id);
 
+      /* detect a dead sender on a half-open connection (e.g., the sender's
+       * host lost its network, so neither FIN nor RST will ever arrive) */
+      client.socket.set_keepalive(30, 10, 5);
+
       poller.add_action(Poller::Action(client.socket, Direction::In,
-        [&client, &clients]()->ResultType {
+        [&client, &finished_clients]()->ResultType {
           const string & data = client.socket.read();
 
           if (data.empty()) {  // EOF
@@ -151,14 +162,26 @@ int main(int argc, char * argv[])
               cerr << "Warning: ignoring client " << client.id << ": "
                    << e.what() << endl;
             }
-            clients.erase(client.id);
+            finished_clients.push_back(client.id);
             return ResultType::CancelAll;
           }
 
           client.buffer.append(data);
 
           return ResultType::Continue;
-        }
+        },
+        [] { return true; },
+        /* the connection was reset (POLLERR/POLLHUP) or reading from it
+         * failed: the sender aborted the transfer, so discard the partial
+         * file instead of saving it */
+        [&client, &finished_clients]() {
+          cerr << "[" << date_time() << "] Warning: discarding partial "
+               << "transfer from client " << client.id << " ("
+               << client.buffer.size() << " bytes received)" << endl;
+          finished_clients.push_back(client.id);
+        },
+        /* an error in one client must not take down the receiver */
+        false
       ));
 
       return ResultType::Continue;
@@ -170,6 +193,13 @@ int main(int argc, char * argv[])
     if (ret.result != Poller::Result::Type::Success) {
       return ret.exit_status;
     }
+
+    /* poll() has deregistered the sockets of finished clients by now, so
+     * they can be destroyed (closing their connections) without leaking */
+    for (const uint64_t id : finished_clients) {
+      clients.erase(id);
+    }
+    finished_clients.clear();
   }
 
   return EXIT_SUCCESS;

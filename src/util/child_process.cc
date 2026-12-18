@@ -191,6 +191,7 @@ ProcessManager::ProcessManager()
   : child_processes_(),
     callbacks_(),
     error_callbacks_(),
+    commands_(),
     poller_(),
     signals_({ SIGCHLD, SIGABRT, SIGHUP, SIGINT, SIGQUIT, SIGTERM }),
     signal_fd_(signals_)
@@ -243,9 +244,23 @@ pid_t ProcessManager::run_as_child(const string & program,
     error_callbacks_.emplace(pid, error_callback);
   }
 
-  cerr << "[" + to_string(pid) + "] " + command_str(prog_args) + "\n";
+  const string command = command_str(prog_args);
+  commands_.emplace(pid, command);
+
+  cerr << "[" + to_string(pid) + "] " + command + "\n";
 
   return pid;
+}
+
+/* e.g., "died on signal 6 (Aborted)" or "exited with status 1" */
+static string describe_termination(const ChildProcess & child)
+{
+  if (child.died_on_signal()) {
+    return "died on signal " + to_string(child.exit_status())
+           + " (" + strsignal(child.exit_status()) + ")";
+  }
+
+  return "exited with status " + to_string(child.exit_status());
 }
 
 int ProcessManager::wait(bool fail_silently)
@@ -306,9 +321,13 @@ Result ProcessManager::handle_signal(const signalfd_siginfo & sig)
             if (callback_it != error_callbacks_.end()) {
               callback_it->second(it->first);
             } else {
+              /* compose the message before clear() destroys the element that
+               * `it` and `child` refer to */
+              const string error_msg = "ProcessManager: PID "
+                + to_string(it->first) + " exits abnormally ("
+                + describe_termination(child) + "): " + commands_[it->first];
               child_processes_.clear();
-              throw runtime_error("ProcessManager: PID " + to_string(it->first)
-                                  + " exits abnormally");
+              throw runtime_error(error_msg);
             }
           }
 
@@ -318,6 +337,7 @@ Result ProcessManager::handle_signal(const signalfd_siginfo & sig)
             callback_it->second(it->first);
           }
 
+          commands_.erase(it->first);
           it = child_processes_.erase(it);
         } else {
           if (not child.running()) {
@@ -326,9 +346,12 @@ Result ProcessManager::handle_signal(const signalfd_siginfo & sig)
             if (callback_it != error_callbacks_.end()) {
               callback_it->second(it->first);
             } else {
+              /* compose the message before clear() invalidates `it` */
+              const string error_msg = "ProcessManager: PID "
+                + to_string(it->first) + " is not running: "
+                + commands_[it->first];
               child_processes_.clear();
-              throw runtime_error("ProcessManager: PID " + to_string(it->first)
-                                  + " is not running");
+              throw runtime_error(error_msg);
             }
           }
 

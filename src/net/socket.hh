@@ -113,6 +113,24 @@ public:
     /* are there pending errors on a nonblocking socket? */
     void verify_no_errors() const;
 
+    /* make close() reset the connection (RST) instead of closing it gracefully
+       (FIN), so that the peer does not mistake an aborted stream for a
+       complete one */
+    void set_abortive_close( void );
+
+    /* fail blocking connect(), read() and write() calls, and abort the
+       connection if sent data stays unacknowledged, after timeout_ms */
+    void set_timeout( const unsigned int timeout_ms );
+
+    /* send keepalive probes after the connection has been idle for idle_s
+       seconds, so that a dead peer is detected after about
+       idle_s + interval_s * count seconds */
+    void set_keepalive( const int idle_s, const int interval_s,
+                        const int count );
+
+    /* shut down the sending side of the connection (i.e., send a FIN) */
+    void shutdown_write( void );
+
     /* set the current congestion control algorithm */
     void set_congestion_control( const std::string & cc );
 

@@ -82,8 +82,10 @@ string_view::const_iterator FileDescriptor::write( const string_view::const_iter
   if ( bytes_written <= 0 ) {
     if (bytes_written == -1 and errno == EWOULDBLOCK) {
       return begin;
+    } else if (bytes_written == -1) {
+      throw unix_error( "FileDescriptor::write()" );
     } else {
-      throw runtime_error( "other write errors" );
+      throw runtime_error( "FileDescriptor::write(): wrote 0 bytes" );
     }
   }
 

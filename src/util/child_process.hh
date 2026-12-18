@@ -97,6 +97,9 @@ private:
   std::unordered_map<pid_t, callback_t> callbacks_;
   std::unordered_map<pid_t, callback_t> error_callbacks_;
 
+  /* command line of each child process, used in error messages */
+  std::unordered_map<pid_t, std::string> commands_;
+
   Poller poller_;
 
   SignalMask signals_;

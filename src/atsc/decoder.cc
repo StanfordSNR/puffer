@@ -13,6 +13,9 @@
 #include <optional>
 #include <cmath>
 #include <cstdint>
+#include <chrono>
+#include <thread>
+#include <algorithm>
 
 #include <unistd.h>
 #include <sys/types.h>
@@ -844,6 +847,9 @@ public:
     }
   }
 
+  /* discard the partially accumulated PES packet */
+  void reset() { PES_packet_.clear(); }
+
   void parse( const string_view & packet, queue<TimestampedPESPacket> & PES_packets )
   {
     TSPacketHeader header { packet };
@@ -1391,6 +1397,16 @@ class AudioVideoDecoder
 
   void resync()
   {
+    /* The steps below write filler fields and silence through the outputs.
+       Without initialized outputs (e.g., the input has stalled since the
+       previous resync), there is nothing to synchronize: the outputs will be
+       reinitialized when the next video field arrives. Dereferencing the
+       empty optionals here used to segfault the decoder whenever its input
+       stalled for more than ~7 seconds. */
+    if ( not outputs_initialized ) {
+      return;
+    }
+
     /* synchronize the outputs before the resync */
 
     /* step 0: advance video and audio to "catch up" to real wallclock time */
@@ -1443,6 +1459,18 @@ public:
       y4m_writer( initial_wallclock_timestamp, video_directory, frames_per_chunk, params ),
       wav_writer( initial_wallclock_timestamp, audio_directory, audio_blocks_per_chunk, audio_sample_overlap )
   {}
+
+  /* forget partially received input after the input stream has been
+     interrupted (e.g., on reconnection), since the new stream resumes at an
+     arbitrary point; the outputs resync as after any other signal loss */
+  void reset_input()
+  {
+    input_buffer.clear();
+    video_parser.reset();
+    audio_parser.reset();
+    video_decoder = MPEG2VideoDecoder( params );
+    audio_decoder = A52AudioDecoder();
+  }
 
   void parse_input( const string & new_chunk )
   {
@@ -1567,6 +1595,12 @@ public:
   /* don't let audio or video get more than N seconds behind wallclock time */
   void enforce_wallclock_lag_limit()
   {
+    /* nothing to resync until the next video field reinitializes the outputs
+       (see resync()); checking anyway would only log "resyncing" every poll */
+    if ( not outputs_initialized ) {
+      return;
+    }
+
     if ( y4m_writer.wallclock_ms_until_next_chunk_is_due() < -3500 ) {
       cerr << "Video lags by " << -y4m_writer.wallclock_ms_until_next_chunk_is_due() << " ms, resyncing.\n";
       resync();
@@ -1578,6 +1612,64 @@ public:
     }
   }
 };
+
+/* run the decoder on input until the input ends: EOF, a read error (e.g., the
+   connection was reset or a keepalive timed out), or POLLERR/POLLHUP */
+void decode( AudioVideoDecoder & decoder, FileDescriptor & input )
+{
+  Poller poller;
+  poller.add_action( { input, Direction::In,
+                       [&decoder, &input] {
+                         string data;
+                         try {
+                           data = input.read();
+                         } catch ( const unix_error & e ) {
+                           print_exception( "input", e );
+                           return ResultType::Exit;
+                         }
+
+                         decoder.parse_input( data );
+                         decoder.decode_video();
+                         decoder.decode_audio();
+                         return ResultType::Continue;
+                       } } );
+
+  while ( true ) {
+    const auto ret = poller.poll( 500 );
+    if ( ret.result == Poller::Result::Type::Exit ) {
+      return;
+    }
+
+    decoder.output_video();
+    decoder.output_audio();
+    decoder.check_av_sync();
+    decoder.enforce_wallclock_lag_limit();
+  }
+}
+
+/* connect to addr, retrying with exponential backoff until it succeeds */
+TCPSocket connect_with_retry( const Address & addr )
+{
+  unsigned int backoff_ms = 100;
+
+  for ( ;; ) {
+    TCPSocket sock;
+
+    /* detect a dead peer on a stalled connection (e.g., the forwarder's host
+       went down without closing the connection) after about 40 seconds */
+    sock.set_keepalive( 20, 5, 4 );
+
+    try {
+      sock.connect( addr );
+      return sock;
+    } catch ( const exception & e ) {
+      print_exception( ( "connect to " + addr.str() ).c_str(), e );
+    }
+
+    this_thread::sleep_for( chrono::milliseconds( backoff_ms ) );
+    backoff_ms = min( backoff_ms * 2, 5000u );
+  }
+}
 
 int main( int argc, char *argv[] )
 {
@@ -1632,46 +1724,44 @@ int main( int argc, char *argv[] )
       throw runtime_error( "audio_sample_overlap must be " + to_string( opus_sample_overlap ) );
     }
 
-    shared_ptr<FileDescriptor> input;
+    /* the wallclock starts when the decoder is constructed */
+    const auto make_decoder = [&] {
+      return make_unique<AudioVideoDecoder>( video_pid, audio_pid, params,
+                                             frames_per_chunk,
+                                             audio_blocks_per_chunk,
+                                             audio_sample_overlap,
+                                             video_directory, audio_directory,
+                                             timestamp_ms() );
+    };
+
     if ( tcp_addr.empty() ) {
       /* read from stdin if a remote address is not provided */
-      input = make_shared<FileDescriptor>( STDIN_FILENO );
-    } else {
-      auto idx = tcp_addr.find( ':' );
-      string ip = tcp_addr.substr( 0, idx );
-      uint16_t port = narrow_cast<uint16_t>( stoi( tcp_addr.substr( idx + 1 ) ) );
-
-      input = make_shared<TCPSocket>();
-      auto sock = dynamic_pointer_cast<TCPSocket>( input );
-      sock->connect( { ip, port } );
-      cerr << "Connected to " << tcp_addr << endl;
+      FileDescriptor input { STDIN_FILENO };
+      decode( *make_decoder(), input );
+      return EXIT_SUCCESS;
     }
 
-    AudioVideoDecoder decoder { video_pid, audio_pid, params,
-                                frames_per_chunk, audio_blocks_per_chunk,
-                                audio_sample_overlap,
-                                video_directory, audio_directory,
-                                timestamp_ms() };
+    const auto idx = tcp_addr.find( ':' );
+    const Address addr { tcp_addr.substr( 0, idx ),
+                         narrow_cast<uint16_t>( stoi( tcp_addr.substr( idx + 1 ) ) ) };
 
-    Poller poller;
-    poller.add_action( { *input, Direction::In,
-                         [&decoder, &input] {
-                           decoder.parse_input( input->read() );
-                           decoder.decode_video();
-                           decoder.decode_audio();
-                           return ResultType::Continue;
-                         } } );
+    /* A live stream never ends, so a lost connection (e.g., the forwarder
+       dropped it or was restarted) only interrupts the stream: reconnect and
+       resume. Exiting would go unnoticed, because a decoder exiting with
+       status 0 does not fail the pipeline; the channel would just stop. */
+    unique_ptr<AudioVideoDecoder> decoder;
+    for ( ;; ) {
+      TCPSocket sock = connect_with_retry( addr );
+      cerr << "Connected to " << tcp_addr << endl;
 
-    while ( true ) {
-      const auto ret = poller.poll( 500 );
-      if ( ret.result == Poller::Result::Type::Exit ) {
-        return EXIT_SUCCESS;
+      if ( decoder ) {
+        decoder->reset_input();
+      } else {
+        decoder = make_decoder();
       }
 
-      decoder.output_video();
-      decoder.output_audio();
-      decoder.check_av_sync();
-      decoder.enforce_wallclock_lag_limit();
+      decode( *decoder, sock );
+      cerr << "Lost connection to " << tcp_addr << "; reconnecting" << endl;
     }
   } catch ( const exception & e ) {
     print_exception( argv[ 0 ], e );

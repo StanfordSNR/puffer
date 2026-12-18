@@ -77,8 +77,13 @@ int ezexec(const string & filename, const vector<string> & args,
     envp.push_back(0); /* null-terminate */
   }
 
-  return (path_search ? execvpe : execve)(filename.c_str(), &argv[0],
-                                          use_environ ? environ : &envp[0]);
+  (path_search ? execvpe : execve)(filename.c_str(), &argv[0],
+                                   use_environ ? environ : &envp[0]);
+
+  /* exec only returns on failure; report why (e.g., "Text file busy" while
+   * the binary is being rebuilt) instead of exiting silently with -1 (255) */
+  const int exec_errno = errno;
+  throw unix_error("exec (" + filename + ")", exec_errno);
 }
 
 pair<string, string> run(

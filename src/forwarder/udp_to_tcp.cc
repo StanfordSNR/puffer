@@ -2,6 +2,7 @@
 #include <string>
 #include <cstdint>
 #include <deque>
+#include <csignal>
 
 #include "strict_conversions.hh"
 #include "socket.hh"
@@ -11,15 +12,23 @@
 using namespace std;
 using namespace PollerShortNames;
 
+/* drop a TCP client that leaves more than this much data undrained */
+static constexpr uint64_t max_buffer_size = 50 * 1024 * 1024; // 50 MB
+
 void print_usage(const string & program_name)
 {
   cerr <<
   "Usage: " << program_name << " UDP-PORT TCP-PORT\n\n"
   "Listen on the TCP port and accept the first connection only. Then start\n"
-  "forwarding datagrams from the UDP port to the connected TCP socket"
+  "forwarding datagrams from the UDP port to the connected TCP socket.\n"
+  "If the client disconnects or fails, accept the next connection."
   << endl;
 }
 
+/* Forward datagrams to the next client that connects, and return when the
+ * client disconnects, fails, or falls too far behind. Client errors must not
+ * terminate the forwarder: otherwise the decoder can no longer reconnect
+ * until someone restarts the forwarder by hand. */
 void accept_one_client(TCPSocket & listening_socket, const uint16_t udp_port)
 {
   Poller poller;
@@ -29,21 +38,42 @@ void accept_one_client(TCPSocket & listening_socket, const uint16_t udp_port)
   udp_socket.bind(Address("0", udp_port));
   udp_socket.set_blocking(false);
 
-  /* wait for the first connection blockingly */
-  TCPSocket client = listening_socket.accept();
+  /* wait for the first connection blockingly; get the peer address from
+   * accept(), since getpeername() fails if the client is already gone */
+  Address peer_addr;
+  TCPSocket client = listening_socket.accept(peer_addr);
   client.set_blocking(false);
 
-  cerr << "Start forwarding datagrams from UDP "
+  cerr << "[" << date_time() << "] Start forwarding datagrams from UDP "
        << udp_socket.local_address().str() << " to TCP "
-       << client.peer_address().str() << endl;
+       << peer_addr.str() << endl;
 
   /* start forwarding */
   deque<string> buffer;
   uint64_t buffer_size = 0;
+  bool client_dropped = false;
+
+  /* reset (rather than gracefully close) the connection to a failed client,
+   * so that the client notices right away instead of waiting for stale data */
+  const auto drop_client = [&](const string & reason) {
+    if (not client_dropped) {
+      client_dropped = true;
+      cerr << "[" << date_time() << "] Error: dropping TCP client "
+           << peer_addr.str() << ": " << reason << endl;
+
+      try {
+        client.set_abortive_close();
+      } catch (const exception & e) {
+        cerr << "Warning: " << e.what() << endl;
+      }
+    }
+
+    return ResultType::Exit;
+  };
 
   /* read datagrams from UDP socket into the buffer */
   poller.add_action(Poller::Action(udp_socket, Direction::In,
-    [&udp_socket, &udp_port, &buffer, &buffer_size, &client]() {
+    [&]() {
       while (true) {
         const auto [ignore, data] = udp_socket.recvfrom();
 
@@ -55,12 +85,9 @@ void accept_one_client(TCPSocket & listening_socket, const uint16_t udp_port)
 
         buffer.emplace_back(move(*data));
 
-        if (buffer_size > 50 * 1024 * 1024) { // 50 MB
-          /* try to gracefully close sockets */
-          client.close();
-          udp_socket.close();
-
-          throw runtime_error("Error: give up forwarding data");
+        if (buffer_size > max_buffer_size) {
+          return drop_client("buffered " + to_string(buffer_size)
+                             + " bytes that the client has not drained");
         }
       }
 
@@ -70,22 +97,26 @@ void accept_one_client(TCPSocket & listening_socket, const uint16_t udp_port)
 
   /* write datagrams to TCP client socket from the buffer */
   poller.add_action(Poller::Action(client, Direction::Out,
-    [&client, &buffer, &buffer_size]() {
-      while (not buffer.empty()) {
-        string & data = buffer.front();
+    [&]() {
+      try {
+        while (not buffer.empty()) {
+          string & data = buffer.front();
 
-        const size_t bytes_written = client.nb_write(data);
-        if (bytes_written == 0) { // EWOULDBLOCK
-          break;
+          const size_t bytes_written = client.nb_write(data);
+          if (bytes_written == 0) { // EWOULDBLOCK
+            break;
+          }
+
+          buffer_size -= bytes_written;
+
+          if (bytes_written < data.size()) { // partial write
+            data.erase(0, bytes_written);
+          } else { // full write
+            buffer.pop_front();
+          }
         }
-
-        buffer_size -= bytes_written;
-
-        if (bytes_written < data.size()) { // partial write
-          data.erase(0, bytes_written);
-        } else { // full write
-          buffer.pop_front();
-        }
+      } catch (const exception & e) { // e.g., connection reset by peer
+        return drop_client(e.what());
       }
 
       return ResultType::Continue;
@@ -93,28 +124,39 @@ void accept_one_client(TCPSocket & listening_socket, const uint16_t udp_port)
     /* interested only when buffer is not empty */
     [&buffer]() {
       return not buffer.empty();
-    }
+    },
+    /* POLLERR or POLLHUP */
+    [&]() { drop_client("socket error or hangup"); }
   ));
 
   /* check if TCP client socket has closed */
   poller.add_action(Poller::Action(client, Direction::In,
-    [&client]() {
-      const string data = client.read();
+    [&]() {
+      string data;
+      try {
+        data = client.read();
+      } catch (const exception & e) {
+        return drop_client(e.what());
+      }
 
       if (data.empty()) {
-        cerr << "Error: TCP client has closed the connection" << endl;
+        cerr << "[" << date_time() << "] Error: TCP client "
+             << peer_addr.str() << " has closed the connection" << endl;
         return ResultType::Exit;
       } else {
         cerr << "Warning: ignoring data received from TCP client" << endl;
       }
 
       return ResultType::Continue;
-    }
+    },
+    [] { return true; },
+    /* POLLERR or POLLHUP */
+    [&]() { drop_client("socket error or hangup"); }
   ));
 
   for (;;) {
     auto ret = poller.poll(-1);
-    if (ret.result != Poller::Result::Type::Success) {
+    if (ret.result != Poller::Result::Type::Success or client_dropped) {
       return;
     }
   }
@@ -131,6 +173,12 @@ int main(int argc, char * argv[])
     return EXIT_FAILURE;
   }
 
+  /* a write to a reset connection must fail with EPIPE (and drop the client)
+   * instead of killing the forwarder silently with SIGPIPE */
+  if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
+    throw runtime_error("signal: failed to ignore SIGPIPE");
+  }
+
   uint16_t udp_port = narrow_cast<uint16_t>(stoi(argv[1]));
   uint16_t tcp_port = narrow_cast<uint16_t>(stoi(argv[2]));
 
@@ -143,7 +191,8 @@ int main(int argc, char * argv[])
 
   for (;;) {
     accept_one_client(listening_socket, udp_port);
-    cerr << "Error recovery: waiting to accept a new TCP connection" << endl;
+    cerr << "[" << date_time() << "] Error recovery: waiting to accept "
+         << "a new TCP connection" << endl;
   }
 
   return EXIT_SUCCESS;
