@@ -323,6 +323,8 @@ void create_moof_box(MP4Parser & mp4_parser, MP4File & output_mp4,
   } else if (mp4_parser.is_audio()) {
     default_sample_flags = 0x2000000;
     first_sample_flags = 0;
+  } else {
+    throw runtime_error("create_moof_box: track is neither video nor audio");
   }
 
   auto tfhd_box = make_shared<TfhdBox>(
