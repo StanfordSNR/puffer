@@ -1,9 +1,13 @@
+#include <unistd.h>
+#include <sys/prctl.h>
+
 #include <iostream>
 #include <string>
 #include <cstdint>
 #include <deque>
 #include <csignal>
 
+#include "exception.hh"
 #include "strict_conversions.hh"
 #include "socket.hh"
 #include "poller.hh"
@@ -177,6 +181,18 @@ int main(int argc, char * argv[])
    * instead of killing the forwarder silently with SIGPIPE */
   if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
     throw runtime_error("signal: failed to ignore SIGPIPE");
+  }
+
+  /* exit with the parent: an orphan would wait in accept() forever, holding
+   * the UDP and TCP ports so that the channel cannot be restarted */
+  if (prctl(PR_SET_PDEATHSIG, SIGTERM) == -1) {
+    throw unix_error("prctl: failed to set parent-death signal");
+  }
+
+  /* the parent may have exited before the prctl() above ran */
+  if (getppid() == 1) {
+    cerr << "Error: parent process has already exited" << endl;
+    return EXIT_FAILURE;
   }
 
   uint16_t udp_port = narrow_cast<uint16_t>(stoi(argv[1]));

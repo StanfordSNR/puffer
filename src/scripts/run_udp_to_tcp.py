@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
-from subprocess import Popen
+from subprocess import Popen, TimeoutExpired
 from os import path
 
 
@@ -28,14 +28,27 @@ def main():
 
     procs = []
 
-    for channel in args.channel:
-        config = channel_configs[channel]
-        cmd = [udp_to_tcp_path, str(config[0]), str(config[1])]
-        print(' '.join(cmd))
-        procs.append(Popen(cmd))
+    try:
+        for channel in args.channel:
+            config = channel_configs[channel]
+            cmd = [udp_to_tcp_path, str(config[0]), str(config[1])]
+            print(' '.join(cmd))
+            procs.append(Popen(cmd))
 
-    for proc in procs:
-        proc.communicate()
+        for proc in procs:
+            proc.communicate()
+    finally:
+        # never leave a forwarder behind: an orphan holds its ports forever
+        for proc in procs:
+            if proc.poll() is None:
+                proc.terminate()
+
+        for proc in procs:
+            try:
+                proc.wait(timeout=5)
+            except TimeoutExpired:
+                proc.kill()
+                proc.wait()
 
 
 if __name__ == '__main__':
