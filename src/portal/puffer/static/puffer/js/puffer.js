@@ -874,9 +874,10 @@ function WebSocketClient(session_key, username_in, settings_debug, port_in,
     }
 
     if (Date.now() - last_msg_recv_ts > CONN_TIMEOUT) {
-      set_fatal_error('Your connection has been closed after a timeout. ' +
-                      'Please reload the page.');
-      report_error(init_id, 'connection timed out');
+      set_fatal_error('Your connection timed out (e.g., because your browser ' +
+        'suspended this tab in the background or your network ' +
+        'experienced a prolonged interruption). Please reload the page.');
+     report_error(init_id, 'connection timed out');
       ws.close();
     }
   }
