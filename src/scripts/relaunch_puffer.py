@@ -71,11 +71,13 @@ def run(host, script, check=True, quiet=False):
     return proc.stdout.strip()
 
 
-def wait_for(host, command, ok, goal, timeout=60):
+def wait_for(host, command, ok, goal, timeout=60, stop_reason=None):
     """Re-run command once a second until ok(its integer output) holds.
 
     Replaces sleeping a fixed time and hoping: this returns as soon as the
-    thing is actually up, and still fails loudly if it never comes up."""
+    thing is actually up, and still fails loudly if it never comes up.
+    stop_reason() returns why waiting is pointless, so that a process that
+    has already died is reported as that, not as a timeout."""
     label = host.split('.')[0] if host else 'puffer'
     print('    {}$ {}'.format(label, command))
     print('      polling until {} (timeout {} s)'.format(goal, timeout))
@@ -91,6 +93,12 @@ def wait_for(host, command, ok, goal, timeout=60):
         value = int(run(host, command, quiet=True) or 0)
         if ok(value):
             return value
+
+        reason = stop_reason() if stop_reason else None
+        if reason:
+            sys.exit('stopped waiting for {} (currently {}): {}'
+                     .format(goal, value, reason))
+
         if time.time() >= deadline:
             sys.exit('timed out after {} s waiting for {} (last: {})'
                      .format(timeout, goal, value))
@@ -100,6 +108,16 @@ def wait_for(host, command, ok, goal, timeout=60):
             print('      ... {} s, currently {}'.format(waited, value))
             reported = waited
         time.sleep(1)
+
+
+def screen_tail(session, lines=12):
+    """The last output in a screen session, to show why something there died."""
+    path = '/tmp/relaunch_{}.scroll'.format(session)
+    run(None, 'screen -S {} -X hardcopy -h {} >/dev/null 2>&1 || true'
+        .format(session, path), quiet=True)
+    out = run(None, "grep -v '^$' {} 2>/dev/null | tail -{} || true"
+              .format(path, lines), quiet=True)
+    return '\n'.join('      | ' + l for l in out.splitlines()) or '      | (empty)'
 
 
 def screen_run(host, session, command):
@@ -237,11 +255,11 @@ def verify_decoders():
 
 def expected_server_count():
     """How many media servers settings.yml asks for."""
-    out = run(None, "python3 -c \"import yaml; "
-                    "print(sum(e['num_servers'] for e in "
-                    "yaml.safe_load(open('%s/settings.yml'))['experiments']))\""
-              % SRC, quiet=True)
-    return int(out or 0)
+    # read it here rather than through run(), which reports nothing on a dry
+    # run and would make the dry run claim we expect zero servers
+    import yaml
+    with open(SRC + '/settings.yml') as f:
+        return sum(e['num_servers'] for e in yaml.safe_load(f)['experiments'])
 
 
 def start_media_servers(maintenance):
@@ -255,6 +273,18 @@ def start_media_servers(maintenance):
     name = 'maintenance_server' if maintenance else 'ws_media_server'
     want = expected_server_count()
     pattern = '[{}]{}'.format(name[0], name[1:])
+    parent = 'pgrep -cf "[r]un_servers" || true'
+
+    # run_servers must be up before its absence can mean anything
+    wait_for(None, parent, lambda v: v >= 1, 'run_servers to start', timeout=60)
+
+    # run_servers aborts the whole fleet if any one server dies, so stop as
+    # soon as it is gone instead of waiting out the timeout on a count of 0
+    def parent_died():
+        if int(run(None, parent, quiet=True) or 0) >= 1:
+            return None
+        return ('run_servers exited; last output in the media-server screen:\n'
+                + screen_tail('media-server'))
 
     # every server must come up, not merely one of them: ws_media_server dies
     # on startup if inotify instances run out, and run_servers keeps respawning
@@ -262,7 +292,7 @@ def start_media_servers(maintenance):
     # experiment before it forks a single server, so expect a long silence
     wait_for(None, 'pgrep -cf "{}" || true'.format(pattern),
              lambda v: v == want, '{} {} processes'.format(want, name),
-             timeout=300)
+             timeout=300, stop_reason=parent_died)
 
     # and they must stay up: a crash-respawn loop holds the count but churns
     # the PIDs, which a count alone cannot see
@@ -272,9 +302,9 @@ def start_media_servers(maintenance):
     second = run(None, 'pgrep -f "{}" | sort'.format(pattern), quiet=True)
 
     if first != second:
-        sys.exit('{} is restarting: PIDs changed within 5 s. Check the '
-                 'media-server screen (inotify_init EMFILE means '
-                 'fs.inotify.max_user_instances is too low)'.format(name))
+        sys.exit('{} did not stay up: PIDs changed within 5 s. Last output in '
+                 'the media-server screen:\n{}'
+                 .format(name, screen_tail('media-server')))
     print('  -> {} stable'.format(name))
 
 
