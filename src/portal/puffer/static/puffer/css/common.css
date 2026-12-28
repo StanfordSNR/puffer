@@ -1,9 +1,31 @@
+/* always show the scrollbar so pages do not shift sideways */
+html {
+  overflow-y: scroll;
+}
+
 .body {
   background-color: #f5f5f5;
 }
 
 .jumbotron {
   background-color: #ebebeb;  /* same as --band in player.css */
+  border-radius: 0;
+}
+
+/* same heights as the gray band on the player page */
+@media (min-width: 992px) {
+  .jumbotron {
+    display: flex;
+    align-items: center;
+    min-height: 510px;
+    padding: 0;
+  }
+}
+
+@media (min-width: 1200px) {
+  .jumbotron {
+    min-height: 594px;
+  }
 }
 
 .alert-error {

@@ -1,8 +1,3 @@
-/* stop the page shifting sideways when messages come and go */
-html {
-  overflow-y: scroll;
-}
-
 :root {
   --band: #ebebeb;  /* same as .jumbotron in common.css */
   --channel: white;
@@ -223,12 +218,13 @@ body {
 }
 
 .channel-station {
+  font-size: 18px;
   font-weight: 600;
 }
 
 .channel-network {
   color: var(--channel-muted);
-  font-size: 13px;
+  font-size: 15px;
 }
 
 .active .channel-network {
@@ -238,19 +234,17 @@ body {
 /* add "unstable" to a channel's class to mark it */
 .unstable .channel-network {
   display: flex;
-  gap: 8px;
+  align-items: center;
+  gap: 6px;
 }
 
 .unstable .channel-network::before {
   order: 1;
-  width: 14px;
-  margin-right: -4px;
+  margin-right: -2px;
   color: #c77700;
   content: "\f071";
   font: var(--fa-font-solid);
   font-size: 12px;
-  line-height: inherit;
-  text-align: center;
 }
 
 .unstable .channel-network::after {
@@ -265,6 +259,12 @@ body {
 
 .unstable.active .channel-network::after {
   color: inherit;
+}
+
+@media (min-width: 768px) {
+  #channel-list .list-group-item {
+    padding: 2px 0 2px 20px;
+  }
 }
 
 @media (max-width: 767px) {
@@ -285,27 +285,28 @@ body {
 }
 
 @media (min-width: 768px) and (max-width: 991px) {
+  /* wide enough for "Unstable" */
+  .channel-column {
+    flex: none;
+    width: 135px;
+    max-width: none;
+  }
+
+  .theater .col-md-10 {
+    flex: 1;
+    min-width: 0;
+  }
+
   #channel-list .list-group-item {
-    padding: 2px 0 2px 16px;
-    font-size: 14px;
+    padding-left: 16px;
+  }
+
+  .channel-station {
+    font-size: 16px;
   }
 
   .channel-network {
-    font-size: 12px;
-  }
-
-  .unstable .channel-network {
-    gap: 5px;
-  }
-
-  .unstable .channel-network::before {
-    width: 11px;
-    margin-right: -3px;
-    font-size: 10px;
-  }
-
-  .unstable .channel-network::after {
-    font-size: 11px;
+    font-size: 13px;
   }
 }
 
@@ -544,10 +545,6 @@ body {
   .caption {
     height: auto;
     padding: 3px 5px 8px;
-  }
-
-  .channel-column .caption {
-    padding: 3px 0 0;
   }
 
   .muted-note {
