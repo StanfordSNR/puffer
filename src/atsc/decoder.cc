@@ -1394,6 +1394,7 @@ class AudioVideoDecoder
   optional<AudioOutput> audio_output {};
 
   string input_buffer {};
+  size_t unsynchronized_bytes = 0;
 
   void resync()
   {
@@ -1466,10 +1467,56 @@ public:
   void reset_input()
   {
     input_buffer.clear();
+    unsynchronized_bytes = 0;
     video_parser.reset();
     audio_parser.reset();
     video_decoder = MPEG2VideoDecoder( params );
     audio_decoder = A52AudioDecoder();
+  }
+
+  /* realign to the 188-byte packet grid, confirming three sync bytes: a
+     truncated datagram shifts the stream and nothing else ever realigns it */
+  bool synchronize_input()
+  {
+    constexpr unsigned int confirmations = 3;
+    constexpr size_t span = confirmations * ts_packet_length;
+
+    for ( size_t offset = 0; offset + span <= input_buffer.size(); offset++ ) {
+      bool synchronized = true;
+
+      for ( unsigned int i = 0; i < confirmations; i++ ) {
+        if ( input_buffer[ offset + i * ts_packet_length ]
+             != ts_packet_sync_byte ) {
+          synchronized = false;
+          break;
+        }
+      }
+
+      if ( not synchronized ) {
+        continue;
+      }
+
+      input_buffer.erase( 0, offset );
+      unsynchronized_bytes += offset;
+
+      if ( unsynchronized_bytes > 0 ) {
+        cerr << "transport stream input: resynchronized after discarding "
+             << unsynchronized_bytes << " bytes" << endl;
+        unsynchronized_bytes = 0;
+      }
+
+      return true;
+    }
+
+    /* keep only the bytes that could still begin a packet, so that a stream
+       of garbage cannot grow the buffer without bound */
+    if ( input_buffer.size() >= span ) {
+      const size_t discarded = input_buffer.size() - span + 1;
+      input_buffer.erase( 0, discarded );
+      unsynchronized_bytes += discarded;
+    }
+
+    return false;
   }
 
   void parse_input( const string & new_chunk )
@@ -1477,26 +1524,31 @@ public:
     /* parse transport stream packets into video and audio PES packets */
     input_buffer.append( new_chunk );
 
-    if ( input_buffer.size() < ts_packet_length ) {
-      return;
-    }
+    /* each pass stops where the stream shifts, so one call drains the buffer
+       however many times that happened */
+    while ( synchronize_input() ) {
+      const string_view buffer_view { input_buffer };
+      size_t parsed = 0;
 
-    const unsigned int packets_in_chunk = input_buffer.size() / ts_packet_length;
-    const string chunk = input_buffer.substr( 0, packets_in_chunk * ts_packet_length );
-    input_buffer.erase( 0, packets_in_chunk * ts_packet_length );
-    const string_view chunk_view { chunk };
+      while ( parsed + ts_packet_length <= input_buffer.size() ) {
+        const string_view packet = buffer_view.substr( parsed, ts_packet_length );
 
-    for ( unsigned packet_no = 0; packet_no < packets_in_chunk; packet_no++ ) {
-      try {
-        video_parser.parse( chunk_view.substr( packet_no * ts_packet_length,
-                                               ts_packet_length ),
-                            video_PES_packets );
-        audio_parser.parse( chunk_view.substr( packet_no * ts_packet_length,
-                                               ts_packet_length ),
-                            audio_PES_packets );
-      } catch ( const non_fatal_exception & e ) {
-        print_exception( "transport stream input", e );
+        if ( packet.front() != ts_packet_sync_byte ) {
+          break;
+        }
+
+        try {
+          video_parser.parse( packet, video_PES_packets );
+          audio_parser.parse( packet, audio_PES_packets );
+        } catch ( const non_fatal_exception & e ) {
+          print_exception( "transport stream input", e );
+        }
+
+        parsed += ts_packet_length;
       }
+
+      /* synchronize_input() confirmed three packets, so this always advances */
+      input_buffer.erase( 0, parsed );
     }
   }
 
