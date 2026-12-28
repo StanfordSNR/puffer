@@ -21,23 +21,18 @@ function ControlBar() {
 
   var volume_bar = document.getElementById('volume-bar');
   var mute_button = document.getElementById('mute-button');
-  var unmute_here = document.getElementById('unmute-here');
-  const volume_on_img = 'url(/static/puffer/dist/images/volume-on.svg)';
-  const volume_off_img = 'url(/static/puffer/dist/images/volume-off.svg)';
+  const volume_on_icon = 'fa-solid fa-volume-high';
+  const volume_off_icon = 'fa-solid fa-volume-xmark';
 
   /* video is muted by default */
   video.volume = 0;
   mute_button.muted = true;
-  mute_button.style.backgroundImage = volume_off_img;
+  mute_button.firstElementChild.className = volume_off_icon;
   var last_volume_before_mute = 1;
 
   /* after setting the initial volume, don't manually set video.volume anymore;
    * call the function below instead */
   function set_video_volume(new_volume) {
-    var unmute_message = document.getElementById('unmute-message');
-    if (unmute_message) {
-      unmute_message.style.display = 'none';
-    }
     new_volume = Math.min(Math.max(0, new_volume.toFixed(2)), 1);
 
     video.muted = false;  // allow unmuting and use video.volume to control
@@ -47,10 +42,10 @@ function ControlBar() {
     volume_bar.value = new_volume;
     if (new_volume > 0) {
       mute_button.muted = false;
-      mute_button.style.backgroundImage = volume_on_img;
+      mute_button.firstElementChild.className = volume_on_icon;
     } else {
       mute_button.muted = true;
-      mute_button.style.backgroundImage = volume_off_img;
+      mute_button.firstElementChild.className = volume_off_icon;
     }
   }
 
@@ -65,10 +60,6 @@ function ControlBar() {
       last_volume_before_mute = video.volume;
       set_video_volume(0);
     }
-  };
-
-  unmute_here.onclick = function() {
-    set_video_volume(1);
   };
 
   function show_control_bar() {
@@ -103,11 +94,11 @@ function ControlBar() {
   };
 
   /* full screen behavior */
-  const enter_fullscreen_img = 'url(/static/puffer/dist/images/enter-fullscreen.svg)';
-  const exit_fullscreen_img = 'url(/static/puffer/dist/images/exit-fullscreen.svg)';
+  const enter_fullscreen_icon = 'fa-solid fa-expand';
+  const exit_fullscreen_icon = 'fa-solid fa-compress';
 
   var full_screen_button = document.getElementById('full-screen-button');
-  full_screen_button.style.backgroundImage = enter_fullscreen_img;
+  full_screen_button.firstElementChild.className = enter_fullscreen_icon;
 
   function toggle_full_screen() {
     show_control_bar_briefly();
@@ -118,7 +109,7 @@ function ControlBar() {
         (document.msFullscreenElement && document.msFullscreenElement !== null);
 
     if (!isInFullScreen) {
-      full_screen_button.style.backgroundImage = exit_fullscreen_img;
+      full_screen_button.firstElementChild.className = exit_fullscreen_icon;
 
       if (tv_container.requestFullscreen) {
         tv_container.requestFullscreen();
@@ -130,7 +121,7 @@ function ControlBar() {
         tv_container.msRequestFullscreen();
       }
     } else {
-      full_screen_button.style.backgroundImage = enter_fullscreen_img;
+      full_screen_button.firstElementChild.className = enter_fullscreen_icon;
 
       if (document.exitFullscreen) {
         document.exitFullscreen();
@@ -437,6 +428,10 @@ function init_player(params_json, csrf_token) {
 
   document.onkeydown = function(e) {
     e = e || window.event;
+
+    /* leave browser shortcuts such as Cmd+F and Ctrl+F alone */
+    if (e.metaKey || e.ctrlKey || e.altKey)
+      return;
 
     /* prevent the default behaviors of arrow keys */
     if (e.keyCode == UP_ARROW || e.keyCode == DOWN_ARROW ||

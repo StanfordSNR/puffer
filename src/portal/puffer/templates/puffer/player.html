@@ -18,6 +18,7 @@
   </script>
 
   <link rel="stylesheet" href="{% static 'puffer/dist/css/bootstrap.min.css' %}">
+  <link rel="stylesheet" href="{% static 'puffer/css/fontawesome-7.3.0/css/all.min.css' %}">
   <link rel="stylesheet" href="{% static 'puffer/css/common.css' %}">
   <link rel="stylesheet" href="{% static 'puffer/css/player.css' %}">
   <title>Puffer</title>
@@ -36,102 +37,134 @@
   {% include "puffer/navigation.html" %}
 
   <!-- Player -->
-  <div class="container py-4">
-    <!-- Success or error messages -->
-    {% if messages %}
-    <ul class="list-unstyled">
-    {% for msg in messages %}
-      <li>
-        <div class="alert alert-{{msg.level_tag}}" role="alert">
-          {{msg.message}}
-          <button type="button" class="close" data-dismiss="alert" aria-label="Close">
-            <span aria-hidden="true">&times;</span>
-          </button>
-        </div>
-      </li>
-    {% endfor %}
-    </ul>
-    {% endif %}
-
-    <div class="row">
-      <div class="col-md-10 mt-3">
-        <ul class="list-unstyled" id="player-error-list"></ul>
-
-        <div class="embed-responsive embed-responsive-16by9">
-          <div id="tv-container">
-            <video id="tv-video" muted></video>
-            <div id="tv-spinner"></div>
-            <div id="tv-play-button"><div id="tv-play-button-inner"></div></div>
-            <div id="tv-controls">
-              <button type="button" id="mute-button"></button>
-              <input type="range" id="volume-bar" min="0" max="1" step="0.05" value="0">
-              <button type="button" id="full-screen-button"></button>
+  <div class="theater">
+    <div class="container">
+      <div class="row no-gutters">
+        <div class="col-md-10">
+          <div class="embed-responsive embed-responsive-16by9">
+            <div id="tv-container">
+              <video id="tv-video" muted></video>
+              <div id="tv-spinner"></div>
+              <div id="tv-play-button"><i class="fa-solid fa-play"></i></div>
+              <div id="tv-controls">
+                <button type="button" id="mute-button"><i class="fa-solid fa-volume-xmark"></i></button>
+                <input type="range" id="volume-bar" min="0" max="1" step="0.05" value="0">
+                <button type="button" id="full-screen-button"><i class="fa-solid fa-expand"></i></button>
+              </div>
             </div>
+          </div>
+          <div class="caption">
+            <span class="key-hint"><kbd>&larr;</kbd> <kbd>&rarr;</kbd> Volume</span>
+            <span class="muted-note">(video is muted by default)</span>
+            <span class="key-hint ml-auto"><kbd>F</kbd> Full screen</span>
+          </div>
+        </div>
+
+        <div class="col-md-2 channel-column">
+          {# add "unstable" to a channel's class to mark it #}
+          <div class="list-group" id="channel-list">
+            <button type="button" name="cbs" class="list-group-item list-group-item-action">
+              <span class="channel-station">KPIX</span>
+              <span class="channel-network">CBS</span>
+            </button>
+            <button type="button" name="kpyx" class="list-group-item list-group-item-action">
+              <span class="channel-station">KPIX+</span>
+              <span class="channel-network">CBS</span>
+            </button>
+            <button type="button" name="nbc" class="list-group-item list-group-item-action">
+              <span class="channel-station">KNTV</span>
+              <span class="channel-network">NBC</span>
+            </button>
+            <button type="button" name="fox" class="list-group-item list-group-item-action">
+              <span class="channel-station">KTVU</span>
+              <span class="channel-network">Fox</span>
+            </button>
+            <button type="button" name="pbs" class="list-group-item list-group-item-action">
+              <span class="channel-station">KQED</span>
+              <span class="channel-network">PBS</span>
+            </button>
+            <button type="button" name="kron" class="list-group-item list-group-item-action">
+              <span class="channel-station">KRON</span>
+              <span class="channel-network">CW</span>
+            </button>
+            <button type="button" name="abc" class="list-group-item list-group-item-action">
+              <span class="channel-station">KGO</span>
+              <span class="channel-network">ABC</span>
+            </button>
+          </div>
+          <div class="caption">
+            <span class="key-hint"><kbd>&uarr;</kbd> <kbd>&darr;</kbd> Channel</span>
           </div>
         </div>
       </div>
+    </div>
+  </div>
 
-      <div class="col-md-2 mt-3">
-        <div class="list-group" id="channel-list">
-          <button type="button" name="cbs" class="list-group-item list-group-item-action">
-            KPIX (CBS)
-          </button>
-          <button type="button" name="kpyx" class="list-group-item list-group-item-action">
-            KPIX+ (CBS)
-          </button>
-          <button type="button" name="nbc" class="list-group-item list-group-item-action">
-            KNTV (NBC)
-          </button>
-          <button type="button" name="fox" class="list-group-item list-group-item-action">
-            KTVU (Fox)
-          </button>
-          <button type="button" name="pbs" class="list-group-item list-group-item-action">
-            KQED (PBS)
-          </button>
-          <button type="button" name="kron" class="list-group-item list-group-item-action">
-            KRON (CW)
-          </button>
-          <button type="button" name="abc" class="list-group-item list-group-item-action">
-            KGO (ABC)
-          </button>
+  <div class="container below-player">
+    <div class="player-messages">
+      <ul class="list-unstyled" id="player-error-list"></ul>
+
+      <!-- Success or error messages -->
+      {% if messages %}
+      <ul class="list-unstyled">
+      {% for msg in messages %}
+        <li>
+          <div class="alert alert-{{msg.level_tag}}" role="alert">
+            {{msg.message}}
+            <button type="button" class="close" data-dismiss="alert" aria-label="Close">
+              <span aria-hidden="true">&times;</span>
+            </button>
+          </div>
+        </li>
+      {% endfor %}
+      </ul>
+      {% endif %}
+
+      <div class="alert alert-warning" role="alert" id="announcement">
+        {# leave empty to hide the announcement #}
+        <div id="announcement-text">
+          The Puffer server is being rate-limited by the network switch. We're investigating why.
         </div>
+        <button type="button" class="close" data-dismiss="alert" aria-label="Close">
+          <span aria-hidden="true">&times;</span>
+        </button>
       </div>
+      <script>
+        if (!document.getElementById('announcement-text').textContent.trim())
+          document.getElementById('announcement').remove();
+      </script>
     </div>
 
-    <div class="row mt-3">
-      <div class="col-md-10">
-        <div class="alert alert-info" role="alert" id="unmute-message">
-          Video is muted by default; <u id="unmute-here">unmute here</u></span>
-          or use the player control bar.
-          <button type="button" class="close" data-dismiss="alert" aria-label="Close">
-            <span aria-hidden="true">&times;</span>
-          </button>
-        </div>
+    <div class="player-links">
+      <a href="https://github.com/stanfordsnr/puffer">
+        <i class="fa-solid fa-star"></i>
+        Star us on GitHub
+      </a>
+      <button type="button" data-toggle="collapse" data-target="#contact-info"
+              aria-expanded="false" aria-controls="contact-info">
+        <i class="fa-solid fa-comments"></i>
+        Contact us
+        <i class="fa-solid fa-caret-down caret"></i>
+      </button>
+      <div class="collapse" id="contact-info">
+        <p>We appreciate your feedback! We read every message, but unfortunately, we don’t have the capacity to respond to every inquiry. Thank you for your understanding.</p>
+        <a href="https://groups.google.com/forum/#!forum/puffer-stanford">Continue to our forum</a>
       </div>
-    </div>
-    <hr>
-    <div class="d-flex flex-row button-row">
-      <div class="mx-1">
-        <img src="{% static 'puffer/dist/images/forum.svg' %}" class="icon">
-        <a href="https://groups.google.com/forum/#!forum/puffer-stanford">Contact us</a>
+      <button type="button" data-toggle="collapse" data-target="#debug-info"
+              aria-expanded="false" aria-controls="debug-info">
+        <i class="fa-solid fa-chart-simple"></i>
+        Playback stats
+        <i class="fa-solid fa-caret-down caret"></i>
+      </button>
+      <div class="collapse" id="debug-info">
+        <table>
+          <tr><th>Buffer (s)</th><td id="video-buf">N/A</td></tr>
+          <tr><th>Resolution</th><td id="video-res">N/A</td></tr>
+          <tr><th>CRF</th><td id="video-crf">N/A</td></tr>
+          <tr><th>SSIM (dB)</th><td id="video-ssim">N/A</td></tr>
+          <tr><th>Bitrate (kbps)</th><td id="video-bitrate">N/A</td></tr>
+        </table>
       </div>
-      <div class="mx-1">
-        <img src="{% static 'puffer/dist/images/wrench.svg' %}" class="icon">
-        <a data-toggle="collapse" href="#debug-info"
-           aria-expanded="false" aria-controls="debug-info">
-          Debug info
-        </a>
-      </div>
-      <div class="mx-1">
-        <a class="github-button" href="https://github.com/stanfordsnr/puffer" aria-label="Star stanfordsnr/puffer on GitHub">Star us on GitHub</a><script async defer src="https://buttons.github.io/buttons.js"></script>
-      </div>
-    </div>
-    <div class="collapse py-2" id="debug-info">
-      Video playback buffer (s): <span id="video-buf">N/A</span><br>
-      Video resolution: <span id="video-res">N/A</span><br>
-      Video encoding setting (CRF): <span id="video-crf">N/A</span><br>
-      Video quality (SSIM dB): <span id="video-ssim">N/A</span><br>
-      Video bitrate (kbps): <span id="video-bitrate">N/A</span>
     </div>
   </div>
 

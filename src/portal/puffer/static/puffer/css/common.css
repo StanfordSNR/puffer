@@ -2,6 +2,10 @@
   background-color: #f5f5f5;
 }
 
+.jumbotron {
+  background-color: #ebebeb;  /* same as --band in player.css */
+}
+
 .alert-error {
   color: #721c24;
   background-color: #f8d7da;
