@@ -30,6 +30,11 @@ function ControlBar() {
   mute_button.firstElementChild.className = volume_off_icon;
   var last_volume_before_mute = 1;
 
+  /* shortcuts under the video; missing if the page is older than this script */
+  var mute_hint = document.getElementById('mute-hint');
+  var caption_hint = document.getElementById('caption-hint');
+  var full_screen_hint = document.getElementById('full-screen-hint');
+
   /* after setting the initial volume, don't manually set video.volume anymore;
    * call the function below instead */
   function set_video_volume(new_volume) {
@@ -47,20 +52,30 @@ function ControlBar() {
       mute_button.muted = true;
       mute_button.firstElementChild.className = volume_off_icon;
     }
+
+    if (mute_hint) {
+      mute_hint.lastElementChild.textContent =
+        mute_button.muted ? 'Unmute' : 'Mute';
+    }
   }
 
   volume_bar.oninput = function() {
     set_video_volume(Number(volume_bar.value));
   };
 
-  mute_button.onclick = function() {
+  function toggle_mute() {
     if (mute_button.muted) {
       set_video_volume(last_volume_before_mute);
     } else {
       last_volume_before_mute = video.volume;
       set_video_volume(0);
     }
-  };
+  }
+
+  mute_button.onclick = toggle_mute;
+  if (mute_hint) {
+    mute_hint.onclick = toggle_mute;
+  }
 
   function show_control_bar() {
     tv_controls.style.opacity = '0.8';
@@ -137,6 +152,9 @@ function ControlBar() {
 
   full_screen_button.onclick = toggle_full_screen;
   video.ondblclick = toggle_full_screen;
+  if (full_screen_hint) {
+    full_screen_hint.onclick = toggle_full_screen;
+  }
 
   /* closed captions; the cues are added by puffer.js */
   const captions_on_icon = 'fa-solid fa-closed-captioning';
@@ -151,6 +169,9 @@ function ControlBar() {
     caption_button.firstElementChild.className =
       show ? captions_on_icon : captions_off_icon;
     caption_button.setAttribute('aria-pressed', show);
+    if (caption_hint) {
+      caption_hint.setAttribute('aria-pressed', show);
+    }
   }
 
   function toggle_captions() {
@@ -172,6 +193,9 @@ function ControlBar() {
   if (caption_button && video.addTextTrack && window.VTTCue) {
     caption_track = video.addTextTrack('captions', 'English', 'en');
     caption_button.onclick = toggle_captions;
+    if (caption_hint) {
+      caption_hint.onclick = toggle_captions;
+    }
 
     var saved_captions = null;
     try {
@@ -183,6 +207,7 @@ function ControlBar() {
   }
 
   const C_KEY = 67;
+  const M_KEY = 77;
 
   /* press F to toggle full screen */
   const LOWERCASE_F = 70;
@@ -194,6 +219,9 @@ function ControlBar() {
     } else if (e.keyCode === C_KEY) {
       show_control_bar_briefly();
       toggle_captions();
+    } else if (e.keyCode === M_KEY) {
+      show_control_bar_briefly();
+      toggle_mute();
     } else if (e.keyCode === LEFT_ARROW || e.keyCode === RIGHT_ARROW) {
       show_control_bar_briefly();
 

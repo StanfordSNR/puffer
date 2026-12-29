@@ -56,10 +56,10 @@
           </div>
           <div class="caption">
             <span class="key-hint"><kbd>&larr;</kbd> <kbd>&rarr;</kbd> Volume</span>
-            <span class="muted-note">(video is muted by default)</span>
-            <span class="key-hint ml-auto d-md-none"><kbd>&uarr;</kbd> <kbd>&darr;</kbd> Channel</span>
-            <span class="key-hint ml-auto"><kbd>C</kbd> Captions</span>
-            <span class="key-hint ml-3"><kbd>F</kbd> Full screen</span>
+            <button type="button" class="key-hint" id="mute-hint"><kbd>M</kbd> <span>Unmute</span></button>
+            <span class="key-hint d-md-none"><kbd>&uarr;</kbd> <kbd>&darr;</kbd> Channel</span>
+            <button type="button" class="key-hint" id="caption-hint"><kbd>C</kbd> Captions</button>
+            <button type="button" class="key-hint" id="full-screen-hint"><kbd>F</kbd> Full screen</button>
           </div>
         </div>
 
@@ -123,11 +123,12 @@
       </ul>
       {% endif %}
 
-      <div class="alert alert-warning" role="alert" id="announcement">
+      <div class="alert alert-primary" role="alert" id="announcement">
         {# leave empty to hide the announcement #}
         <div id="announcement-text">
-          We’ve redesigned the player page! Please let us know
-          if it doesn't work for you.
+          We’ve redesigned the player page and added closed captions!
+          Please let us know if anything isn’t working for you.
+          Happy holidays!
         </div>
         <button type="button" class="close" data-dismiss="alert" aria-label="Close">
           <span aria-hidden="true">&times;</span>
@@ -140,9 +141,9 @@
     </div>
 
     <div class="player-links">
-      <a href="https://github.com/stanfordsnr/puffer">
+      <a href="https://github.com/StanfordSNR/puffer" target="_blank" rel="noopener" id="github-link">
         <i class="fa-solid fa-star"></i>
-        Star us on GitHub
+        <span>Support us by starring our project on GitHub</span>
       </a>
       <button type="button" data-toggle="collapse" data-target="#contact-info"
               aria-expanded="false" aria-controls="contact-info">
@@ -152,7 +153,7 @@
       </button>
       <div class="collapse" id="contact-info">
         <p>We appreciate your feedback! We read every message, but unfortunately, we don’t have the capacity to respond to every inquiry. Thank you for your understanding.</p>
-        <a href="https://groups.google.com/forum/#!forum/puffer-stanford">Continue to our forum</a>
+        <a href="https://groups.google.com/forum/#!forum/puffer-stanford" target="_blank" rel="noopener">Continue to our forum</a>
       </div>
       <button type="button" data-toggle="collapse" data-target="#playback-stats"
               aria-expanded="false" aria-controls="playback-stats">

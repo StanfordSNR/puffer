@@ -488,6 +488,17 @@ body {
   text-decoration: underline;
 }
 
+/* wraps to two lines: keep the star on the first, and the lines even */
+#github-link {
+  align-items: baseline;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+
+#github-link i {
+  flex: none;
+}
+
 #contact-info {
   margin: 4px 14px 8px;
   padding: 8px 0;
@@ -523,6 +534,7 @@ body {
 .caption {
   display: flex;
   align-items: center;
+  gap: 16px;
   height: 40px;
   padding: 0 5px;
   margin-top: 5px;
@@ -536,14 +548,25 @@ body {
   padding: 0;
 }
 
-.muted-note {
-  margin-left: 6px;
-}
-
 .key-hint {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+
+button.key-hint {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+
+button.key-hint:hover {
+  color: black;
+}
+
+#caption-hint {
+  margin-left: auto;
 }
 
 .caption kbd {
@@ -571,18 +594,45 @@ body {
   }
 
   .caption {
+    flex-wrap: wrap;
+    gap: 6px 16px;
     height: auto;
     padding: 3px 5px 8px;
   }
 
-  .muted-note {
-    display: none;
+  #caption-hint {
+    margin-left: 0;
   }
 }
 
-/* phones have no keyboard */
-@media (max-width: 767px) and (pointer: coarse) {
+/* without a keyboard, show only the buttons, and make them easy to tap */
+@media (hover: none) and (pointer: coarse) {
   .caption {
+    flex-wrap: nowrap;
+    gap: 8px;
+    height: auto;
+    margin-top: 0;
+    padding: 8px 0;
+  }
+
+  .caption > span,
+  .caption kbd {
     display: none;
+  }
+
+  button.key-hint {
+    flex: 1;
+    justify-content: center;
+    min-height: 44px;
+    margin: 0 !important;
+    border: 1px solid var(--line);
+    background-color: white;
+    color: var(--channel-text);
+    font-size: 15px;
+  }
+
+  button.key-hint[aria-pressed="true"] {
+    background-color: var(--active);
+    color: var(--active-text);
   }
 }
