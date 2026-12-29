@@ -20,7 +20,7 @@
   <link rel="stylesheet" href="{% static 'puffer/dist/css/bootstrap.min.css' %}">
   <link rel="stylesheet" href="{% static 'puffer/css/fontawesome-7.3.0/css/all.min.css' %}">
   <link rel="stylesheet" href="{% static 'puffer/css/common.css' %}?v=20261228">
-  <link rel="stylesheet" href="{% static 'puffer/css/player.css' %}?v=20261228">
+  <link rel="stylesheet" href="{% static 'puffer/css/player.css' %}?v=20261229">
   <title>Puffer</title>
   <link rel="icon" href="{% static 'puffer/dist/images/favicon.ico' %}">
 
@@ -49,6 +49,7 @@
               <div id="tv-controls">
                 <button type="button" id="mute-button"><i class="fa-solid fa-volume-xmark"></i></button>
                 <input type="range" id="volume-bar" min="0" max="1" step="0.05" value="0">
+                <button type="button" id="caption-button" aria-label="Closed captions" aria-pressed="false"><i class="fa-regular fa-closed-captioning"></i></button>
                 <button type="button" id="full-screen-button"><i class="fa-solid fa-expand"></i></button>
               </div>
             </div>
@@ -57,7 +58,8 @@
             <span class="key-hint"><kbd>&larr;</kbd> <kbd>&rarr;</kbd> Volume</span>
             <span class="muted-note">(video is muted by default)</span>
             <span class="key-hint ml-auto d-md-none"><kbd>&uarr;</kbd> <kbd>&darr;</kbd> Channel</span>
-            <span class="key-hint ml-auto"><kbd>F</kbd> Full screen</span>
+            <span class="key-hint ml-auto"><kbd>C</kbd> Captions</span>
+            <span class="key-hint ml-3"><kbd>F</kbd> Full screen</span>
           </div>
         </div>
 
@@ -173,7 +175,7 @@
   <script src="{% static 'puffer/dist/js/jquery-3.3.1.slim.min.js' %}"></script>
   <script src="{% static 'puffer/dist/js/bootstrap.bundle.min.js' %}"></script>
 
-  <script src="{% static 'puffer/js/player.js' %}?v=20261228"></script>
+  <script src="{% static 'puffer/js/player.js' %}?v=20261229"></script>
   {% if params_json %}
   <script type="text/javascript">
     init_player("{{ params_json|escapejs }}", "{{ csrf_token }}");

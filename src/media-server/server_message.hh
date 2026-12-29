@@ -62,6 +62,15 @@ public:
                  const unsigned int total_byte_length);
 };
 
+/* followed by the closed captions that go with a video chunk (in JSON) */
+class ServerCaptionMsg : public ServerMsg
+{
+public:
+  ServerCaptionMsg(const unsigned int init_id,
+                   const std::string & channel,
+                   const uint64_t timestamp);
+};
+
 class ServerErrorMsg : public ServerMsg
 {
 public:

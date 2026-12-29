@@ -127,6 +127,34 @@ body {
   cursor: pointer;
 }
 
+#caption-button {
+  width: 28px;
+  height: 25px;
+  padding: 0;
+  color: black;
+  font-size: 18px;
+  border: 0;
+  outline: none;
+  background-color: transparent;
+  position: absolute;
+  right: 38px;
+  top: 5px;
+  cursor: pointer;
+}
+
+#tv-video::cue {
+  color: white;
+  background-color: rgba(0, 0, 0, 0.8);
+  font-family: monospace;
+}
+
+/* the default size, 5% of the video's height, is too small on phones */
+@media (max-width: 767px) {
+  #tv-video::cue {
+    font-size: 13px;
+  }
+}
+
 #full-screen-button {
   width: 25px;
   height: 25px;

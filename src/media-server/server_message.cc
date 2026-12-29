@@ -82,6 +82,18 @@ ServerAudioMsg::ServerAudioMsg(const unsigned int init_id,
   };
 }
 
+ServerCaptionMsg::ServerCaptionMsg(const unsigned int init_id,
+                                   const string & channel,
+                                   const uint64_t timestamp)
+{
+  msg_ = {
+    {"type", "server-caption"},
+    {"initId", init_id},
+    {"channel", channel},
+    {"timestamp", timestamp}
+  };
+}
+
 ServerErrorMsg::ServerErrorMsg(const unsigned int init_id,
                                const Type error_type)
 {

@@ -218,6 +218,23 @@ void serve_audio_to_client(WebSocketServer & server,
        << ", audio " << next_ats << " " << next_aformat << endl;
 }
 
+/* send the captions of the video chunk vts, if any */
+void serve_captions_to_client(WebSocketServer & server,
+                              WebSocketClient & client,
+                              const uint64_t vts)
+{
+  const auto channel = client.channel();
+  const auto captions = channel->captions(vts);
+  if (not captions) {
+    return;
+  }
+
+  ServerCaptionMsg caption_msg(client.init_id().value(), channel->name(), vts);
+  WSFrame frame {true, WSFrame::OpCode::Binary,
+                 caption_msg.to_string() + *captions};
+  server.queue_frame(client.connection_id(), frame);
+}
+
 void send_server_init(WebSocketServer & server, WebSocketClient & client,
                       const bool can_resume)
 {
@@ -300,6 +317,9 @@ void serve_client(WebSocketServer & server, WebSocketClient & client)
   if (client.video_playback_buf() <= WebSocketClient::MAX_BUFFER_S and
       client.video_in_flight().value() == 0 and channel->vready_to_serve(next_vts)) {
     serve_video_to_client(server, client);
+
+    /* after the video, so as not to delay it or its measured transmission */
+    serve_captions_to_client(server, client, next_vts);
   }
 }
 

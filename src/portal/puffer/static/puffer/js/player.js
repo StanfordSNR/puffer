@@ -138,6 +138,52 @@ function ControlBar() {
   full_screen_button.onclick = toggle_full_screen;
   video.ondblclick = toggle_full_screen;
 
+  /* closed captions; the cues are added by puffer.js */
+  const captions_on_icon = 'fa-solid fa-closed-captioning';
+  const captions_off_icon = 'fa-regular fa-closed-captioning';
+  const captions_key = 'puffer-captions';
+
+  var caption_button = document.getElementById('caption-button');
+  var caption_track = null;
+
+  function show_captions(show) {
+    caption_track.mode = show ? 'showing' : 'hidden';
+    caption_button.firstElementChild.className =
+      show ? captions_on_icon : captions_off_icon;
+    caption_button.setAttribute('aria-pressed', show);
+  }
+
+  function toggle_captions() {
+    if (!caption_track) {
+      return;
+    }
+
+    const show = caption_track.mode !== 'showing';
+    show_captions(show);
+
+    try {
+      localStorage.setItem(captions_key, show ? 'on' : 'off');
+    } catch (err) {
+      console.log('Unable to save the caption setting:', err);
+    }
+  }
+
+  /* the button is missing if the page is older than this script */
+  if (caption_button && video.addTextTrack && window.VTTCue) {
+    caption_track = video.addTextTrack('captions', 'English', 'en');
+    caption_button.onclick = toggle_captions;
+
+    var saved_captions = null;
+    try {
+      saved_captions = localStorage.getItem(captions_key);
+    } catch (err) {
+      console.log('Unable to load the caption setting:', err);
+    }
+    show_captions(saved_captions === 'on');
+  }
+
+  const C_KEY = 67;
+
   /* press F to toggle full screen */
   const LOWERCASE_F = 70;
   const UPPERCASE_F = 102;
@@ -145,6 +191,9 @@ function ControlBar() {
   this.onkeydown = function(e) {
     if (e.keyCode === LOWERCASE_F || e.keyCode === UPPERCASE_F) {
       toggle_full_screen();
+    } else if (e.keyCode === C_KEY) {
+      show_control_bar_briefly();
+      toggle_captions();
     } else if (e.keyCode === LEFT_ARROW || e.keyCode === RIGHT_ARROW) {
       show_control_bar_briefly();
 
@@ -442,7 +491,7 @@ function init_player(params_json, csrf_token) {
     channel_bar.onkeydown(e);
   };
 
-  load_script('/static/puffer/js/puffer.js').onload = function() {
+  load_script('/static/puffer/js/puffer.js?v=20261229').onload = function() {
     var ws_client = new WebSocketClient(
       session_key, username, settings_debug, port, csrf_token, sysinfo);
 

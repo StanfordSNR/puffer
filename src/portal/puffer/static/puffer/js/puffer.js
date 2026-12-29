@@ -76,6 +76,67 @@ function concat_arraybuffers(arr, len) {
   return tmp.buffer;
 }
 
+/* Remove the cues that end before a time (in seconds) from a text track */
+function remove_cues_before(track, time) {
+  if (!track || !track.cues) {
+    return;
+  }
+
+  for (var i = track.cues.length - 1; i >= 0; i--) {
+    if (track.cues[i].endTime < time) {
+      track.removeCue(track.cues[i]);
+    }
+  }
+}
+
+/* Create a cue for consecutive caption rows, which are on a 15x32 grid */
+function create_cue(start, end, rows) {
+  const left = Math.min.apply(null, rows.map(function(r) { return r.column; }));
+
+  const text = rows.map(function(r) {
+    /* indent with no-break spaces because WebVTT collapses regular ones */
+    return '\u00a0'.repeat(r.column - left) +
+      r.text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }).join('\n');
+
+  var cue = new VTTCue(start, end, text);
+
+  /* percentages of the video; the grid is centered and ends above the control
+   * bar (35px), and a row is taller on phones (see ::cue in player.css) */
+  const percent_per_px = 100 / video.clientHeight;
+  const bottom = 100 - 37 * percent_per_px -
+                 5.5 * (14 - rows[rows.length - 1].row);
+  const row_height = Math.max(6, 16 * percent_per_px);
+  cue.snapToLines = false;
+  cue.line = Math.max(0, bottom - row_height * rows.length);
+  cue.align = 'start';
+  cue.position = 23 + 1.69 * left;
+  cue.size = 100 - cue.position;
+
+  return cue;
+}
+
+/* Add the captions in a server-caption message to a text track */
+function add_cues(track, captions, timescale) {
+  captions.forEach(function(caption) {
+    const start = caption.start / timescale;
+    const end = caption.end / timescale;
+
+    /* rows that are not consecutive are placed separately */
+    var blocks = [];
+    caption.rows.forEach(function(r, i) {
+      if (i === 0 || r.row !== caption.rows[i - 1].row + 1) {
+        blocks.push([]);
+      }
+      blocks[blocks.length - 1].push(r);
+    });
+
+    blocks.forEach(function(rows) {
+      track.addCue(create_cue(start, end, rows));
+    });
+  });
+}
+
 function AVSource(ws_client, server_init) {
   var that = this;
 
@@ -125,6 +186,10 @@ function AVSource(ws_client, server_init) {
   /* used by handleAudio */
   var curr_audio_format = null;
   var partial_audio_chunks = null;
+
+  /* created by ControlBar; undefined if captions are not supported */
+  const caption_track = video.textTracks ? video.textTracks[0] : undefined;
+  remove_cues_before(caption_track, Infinity);
 
   video.src = URL.createObjectURL(ms);
   video.load();
@@ -313,6 +378,16 @@ function AVSource(ws_client, server_init) {
       /* send audack immediately for fragments except for the last one */
       ws_client.send_client_ack('client-audack', metadata);
     }
+  };
+
+  this.handleCaption = function(metadata, data) {
+    if (!caption_track || channel !== metadata.channel) {
+      return;
+    }
+
+    remove_cues_before(caption_track, video.currentTime);
+    add_cues(caption_track, JSON.parse(new TextDecoder().decode(data)),
+             timescale);
   };
 
   /* accessors */
@@ -655,6 +730,10 @@ function WebSocketClient(session_key, username_in, settings_debug, port_in,
 
       /* note: handleAudio can buffer chunks even if !av_source.isOpen() */
       av_source.handleAudio(metadata, data, msg_ts);
+    } else if (metadata.type === 'server-caption') {
+      if (av_source) {
+        av_source.handleCaption(metadata, data);
+      }
     } else {
       console.log('received unknown message', metadata);
     }

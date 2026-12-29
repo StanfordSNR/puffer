@@ -62,6 +62,13 @@ Channel::Channel(const string & name, const fs::path & media_dir,
   mmap_audio_files(inotify);
   load_ssim_files(inotify);
 
+  /* captions are optional: failing to load them must not stop the channel */
+  try {
+    load_caption_files(inotify);
+  } catch (const exception & e) {
+    print_exception("load_caption_files", e);
+  }
+
   if (not live_) {
     /* set init_vts_ to be the first ready timestamp */
     if (vready_frontier_ and aready_frontier_) {
@@ -231,6 +238,16 @@ const map<AudioFormat, mmap_t> & Channel::adata(const uint64_t ts) const
   return adata_.at(ts);
 }
 
+optional<string> Channel::captions(const uint64_t ts) const
+{
+  const auto it = captions_.find(ts);
+  if (it == captions_.cend()) {
+    return nullopt;
+  }
+
+  return it->second;
+}
+
 mmap_t mmap_file(const string & filepath)
 {
   try {
@@ -251,6 +268,8 @@ void Channel::munmap_video(const uint64_t ts)
   uint64_t clean_window_ts = (clean_window_chunk_.value() - 1) * vduration_;
   if (ts < clean_window_ts) return;
   uint64_t obsolete = ts - clean_window_ts;
+
+  captions_.erase(captions_.cbegin(), captions_.upper_bound(obsolete));
 
   optional<uint64_t> cleaned_ts;
   for (auto it = vdata_.cbegin(); it != vdata_.cend();) {
@@ -529,5 +548,47 @@ void Channel::load_ssim_files(Inotify & inotify)
     for (const auto & file : fs::directory_iterator(ssim_dir)) {
       do_read_ssim(file.path(), vf);
     }
+  }
+}
+
+void Channel::do_read_captions(const fs::path & filepath)
+{
+  if (filepath.extension() == ".chk") {
+    uint64_t ts = stoull(filepath.stem().string());
+
+    ifstream caption_file(filepath);
+    captions_[ts] = string(istreambuf_iterator<char>(caption_file), {});
+  }
+}
+
+void Channel::load_caption_files(Inotify & inotify)
+{
+  string caption_dir = input_path_ / "ready" / "captions";
+  cerr << "Channel " << name_ << ": serve captions in " << caption_dir << endl;
+
+  /* it does not exist yet if the transcoder has not sent any captions */
+  fs::create_directories(caption_dir);
+
+  /* watch new files only on live */
+  if (live_) {
+    inotify.add_watch(caption_dir, IN_MOVED_TO,
+      [this, caption_dir](const inotify_event & event,
+                          const string & path) {
+        /* only interested in regular files that are moved into the dir */
+        if (not (event.mask & IN_MOVED_TO) or (event.mask & IN_ISDIR)) {
+          return;
+        }
+
+        assert(caption_dir == path);
+        assert(event.len != 0);
+
+        do_read_captions(fs::path(path) / event.name);
+      }
+    );
+  }
+
+  /* process existing files */
+  for (const auto & file : fs::directory_iterator(caption_dir)) {
+    do_read_captions(file.path());
   }
 }

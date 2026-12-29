@@ -1,4 +1,5 @@
-AM_CPPFLAGS = $(CXX17_FLAGS) -I$(srcdir)/../util
+AM_CPPFLAGS = $(CXX17_FLAGS) -I$(srcdir)/../util -I$(srcdir)/../atsc \
+	-isystem$(srcdir)/../../third_party/json.upstream/single_include/nlohmann
 AM_CXXFLAGS = $(PICKY_CXXFLAGS) $(EXTRA_CXXFLAGS)
 
 LDADD = ../util/libutil.a
@@ -10,6 +11,11 @@ AM_TESTS_ENVIRONMENT = \
 	mkdir -p $$test_tmpdir;
 
 EXTRA_DIST = test_helpers.py
+
+check_PROGRAMS = caption_test
+
+caption_test_SOURCES = caption_test.cc ../atsc/captions.hh ../atsc/captions.cc
+caption_test_LDADD = ../util/libutil.a -lstdc++fs
 
 dist_check_SCRIPTS = fetch_vectors.test udp_to_tcp.test notify_good_prog.test \
 	notify_bad_prog.test cleaner.test ssim.test mpd.test time.test cleanup.test \

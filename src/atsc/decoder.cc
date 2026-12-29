@@ -9,6 +9,7 @@
 #include <vector>
 #include <cstring>
 #include <array>
+#include <deque>
 #include <queue>
 #include <optional>
 #include <cmath>
@@ -42,6 +43,7 @@ extern "C" {
 #include "socket.hh"
 #include "timestamp.hh"
 #include "poller.hh"
+#include "captions.hh"
 
 using namespace std;
 using namespace PollerShortNames;
@@ -63,11 +65,14 @@ void print_usage( const string & program_name )
   cerr <<
   "Usage: " << program_name << " video_pid audio_pid format "
   "frames_per_chunk audio_blocks_per_chunk audio_sample_overlap "
-  "video_output_dir audio_output_dir [--tmp TMP] [--tcp IP:PORT]\n\n"
+  "video_output_dir audio_output_dir [--tmp TMP] [--tcp IP:PORT] "
+  "[--captions DIR]\n\n"
   "format = \"1080i30\" | \"720p60\"\n"
   "--tmp TMP : output to TMP directory first and then move output chunks "
   "to video_output_dir or audio_output_dir\n"
-  "--tcp IP:PORT : establish a TCP connection and read input from IP:PORT"
+  "--tcp IP:PORT : establish a TCP connection and read input from IP:PORT\n"
+  "--captions DIR : output closed captions to DIR, in chunks that match the "
+  "video chunks"
   << endl;
 }
 
@@ -259,6 +264,7 @@ struct VideoField
   uint64_t presentation_time_stamp;
   bool top_field;
   RasterHandle contents;
+  string cc_data {}; /* closed captions, in the first field of a picture */
 
   VideoField( const uint64_t presentation_time_stamp,
               const bool top_field,
@@ -649,6 +655,10 @@ private:
   unsigned int frame_interval_;
   bool progressive_sequence_;
 
+  /* closed captions of the pictures (identified by timestamps) that have been
+     decoded but not displayed yet, as the two orders differ */
+  deque<pair<uint64_t, string>> pending_cc_data_ {};
+
   static unsigned int macroblock_dimension( const unsigned int num )
   {
     return ( num + 15 ) / 16;
@@ -716,6 +726,36 @@ private:
     }
   }
 
+  void store_cc_data( TimestampedPESPacket & PES_packet )
+  {
+    /* far more than MPEG-2 can reorder; the excess was never displayed */
+    constexpr size_t max_pending = 8;
+
+    string cc_data = extract_cc_data( { reinterpret_cast<const char *>( PES_packet.payload_start() ),
+                                        PES_packet.payload_length() } );
+    if ( cc_data.empty() ) {
+      return;
+    }
+
+    pending_cc_data_.emplace_back( PES_packet.presentation_time_stamp, move( cc_data ) );
+    if ( pending_cc_data_.size() > max_pending ) {
+      pending_cc_data_.pop_front();
+    }
+  }
+
+  string take_cc_data( const uint64_t presentation_time_stamp )
+  {
+    for ( auto it = pending_cc_data_.begin(); it != pending_cc_data_.end(); it++ ) {
+      if ( it->first == presentation_time_stamp ) {
+        string cc_data = move( it->second );
+        pending_cc_data_.erase( it );
+        return cc_data;
+      }
+    }
+
+    return {};
+  }
+
   void output_picture( const mpeg2_picture_t * pic,
                        const mpeg2_fbuf_t * display_raster,
                        queue<VideoField> & output )
@@ -731,7 +771,9 @@ private:
     }
 
     bool next_field_is_top = (pic->flags & PIC_FLAG_TOP_FIELD_FIRST) | progressive_sequence_;
-    uint64_t presentation_time_stamp_27M = 300 * ( (uint64_t( pic->tag ) << 32) | (pic->tag2) );
+    const uint64_t presentation_time_stamp = (uint64_t( pic->tag ) << 32) | (pic->tag2);
+    uint64_t presentation_time_stamp_27M = 300 * presentation_time_stamp;
+    string cc_data = take_cc_data( presentation_time_stamp );
 
     /* output each field */
     for ( unsigned int field = 0; field < pic->nb_fields; field++ ) {
@@ -741,6 +783,10 @@ private:
                       display_height_,
                       physical_luma_width(),
                       display_raster );
+
+      if ( field == 0 ) {
+        output.back().cc_data = move( cc_data );
+      }
 
       next_field_is_top = !next_field_is_top;
       presentation_time_stamp_27M += frame_interval_ / 2; /* treat all as interlaced */
@@ -767,6 +813,8 @@ public:
     mpeg2_tag_picture( decoder_.get(),
                        PES_packet.presentation_time_stamp >> 32,
                        PES_packet.presentation_time_stamp & 0xFFFFFFFF );
+
+    store_cc_data( PES_packet );
 
     /* give bytes to the MPEG-2 video decoder */
     mpeg2_buffer( decoder_.get(),
@@ -905,6 +953,8 @@ private:
 
   optional<int64_t> last_offset_ {};
 
+  optional<CaptionWriter> caption_writer_ {};
+
   Raster & pending_frame()
   {
     return pending_chunk_.at( pending_chunk_index_ );
@@ -918,7 +968,16 @@ private:
       cerr << wallclock_ms_until_next_chunk_is_due() << " ms until this chunk is due.\n";
     }
 
+    if ( caption_writer_ ) {
+      caption_writer_->advance( outer_timestamp_ / 300 );
+    }
+
     if ( pending_chunk_index_ == pending_chunk_.size() - 1 ) {
+      if ( caption_writer_ ) {
+        caption_writer_->write_chunk( pending_chunk_outer_timestamp_,
+                                      (outer_timestamp_ + frame_interval_) / 300 );
+      }
+
       const string filename = to_string( pending_chunk_outer_timestamp_ ) + ".y4m";
       const string info_filename = to_string( pending_chunk_outer_timestamp_ ) + ".y4m.info";
 
@@ -1000,7 +1059,8 @@ public:
   Y4M_Writer( const uint64_t initial_wallclock_timestamp,
               const string directory,
               const unsigned int frames_per_chunk,
-              const VideoParameters & params )
+              const VideoParameters & params,
+              const string & caption_directory )
     : wallclock_time_for_outer_timestamp_zero_( initial_wallclock_timestamp ),
       pending_chunk_(),
       frame_interval_( params.frame_interval ),
@@ -1011,6 +1071,10 @@ public:
   {
     for ( unsigned int i = 0; i < frames_per_chunk; i++ ) {
       pending_chunk_.emplace_back( params.width, params.height );
+    }
+
+    if ( not caption_directory.empty() ) {
+      caption_writer_.emplace( caption_directory, tmp_dir );
     }
   }
 
@@ -1024,6 +1088,13 @@ public:
   void set_next_field_is_filler() { filler_field_count_++; }
 
   bool next_field_is_top() const { return next_field_is_top_; }
+
+  void decode_captions( const string & cc_data )
+  {
+    if ( caption_writer_ ) {
+      caption_writer_->decode( cc_data );
+    }
+  }
 
   void write_raw( const VideoField & field )
   {
@@ -1132,6 +1203,8 @@ public:
       write_filler_field( writer );
       write_filler_field( writer );
     }
+
+    writer.decode_captions( field.cc_data );
 
     /* write the originally requested field */
     if ( field.top_field == writer.next_field_is_top() ) {
@@ -1453,11 +1526,12 @@ public:
                      const unsigned int audio_sample_overlap,
                      const string & video_directory,
                      const string & audio_directory,
+                     const string & caption_directory,
                      const uint64_t initial_wallclock_timestamp )
     : video_parser( video_pid, true ),
       audio_parser( audio_pid, false ),
       params( params ),
-      y4m_writer( initial_wallclock_timestamp, video_directory, frames_per_chunk, params ),
+      y4m_writer( initial_wallclock_timestamp, video_directory, frames_per_chunk, params, caption_directory ),
       wav_writer( initial_wallclock_timestamp, audio_directory, audio_blocks_per_chunk, audio_sample_overlap )
   {}
 
@@ -1731,15 +1805,17 @@ int main( int argc, char *argv[] )
     }
 
     string tcp_addr;
+    string caption_directory;
 
     const option cmd_line_opts[] = {
       { "tmp",    required_argument, nullptr, 't' },
       { "tcp",    required_argument, nullptr, 'c' },
+      { "captions", required_argument, nullptr, 'C' },
       { nullptr,  0,                 nullptr,  0  }
     };
 
     while ( true ) {
-      const int opt = getopt_long( argc, argv, "t:c:", cmd_line_opts, nullptr );
+      const int opt = getopt_long( argc, argv, "t:c:C:", cmd_line_opts, nullptr );
       if ( opt == -1 ) {
         break;
       }
@@ -1750,6 +1826,9 @@ int main( int argc, char *argv[] )
         break;
       case 'c':
         tcp_addr = optarg;
+        break;
+      case 'C':
+        caption_directory = optarg;
         break;
       default:
         print_usage( argv[0] );
@@ -1783,6 +1862,7 @@ int main( int argc, char *argv[] )
                                              audio_blocks_per_chunk,
                                              audio_sample_overlap,
                                              video_directory, audio_directory,
+                                             caption_directory,
                                              timestamp_ms() );
     };
 

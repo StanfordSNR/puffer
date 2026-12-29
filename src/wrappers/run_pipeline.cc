@@ -261,6 +261,7 @@ void run_windowcleaner(ProcessManager & proc_manager,
 void run_decoder(ProcessManager & proc_manager,
                  const fs::path & output_path,
                  const string & channel_name,
+                 const string & captions,
                  const YAML::Node & config)
 {
   /* prepare directories */
@@ -276,7 +277,8 @@ void run_decoder(ProcessManager & proc_manager,
   vector<string> decoder_args = split(config["decoder_args"].as<string>(), " ");
   string decoder_log = src_path / "atsc" / (channel_name + "_decoder.log");
 
-  vector<string> args { decoder, video_raw, audio_raw, "--tmp", tmp_raw };
+  vector<string> args { decoder, video_raw, audio_raw, "--tmp", tmp_raw,
+                        "--captions", captions };
   args.insert(args.begin() + 1, decoder_args.begin(), decoder_args.end());
 
   proc_manager.run_as_child(decoder, args, {}, {}, decoder_log);
@@ -326,6 +328,15 @@ void run_pipeline(ProcessManager & proc_manager,
     run_file_sender(proc_manager, aready, config["remote_media_server"]);
   }
 
+  /* the decoder writes captions directly to ready/, as they need no encoding */
+  const string captions = output_path / "ready/captions";
+  const vector<tuple<string, string>> cready { {captions, ".chk"} };
+  fs::create_directories(captions);
+
+  if (config["remote_media_server"]) {
+    run_file_sender(proc_manager, cready, config["remote_media_server"]);
+  }
+
   /* vwork, awork, vready, aready should already be filled in */
 
   /* run depcleaner to clean up files in working/ */
@@ -338,6 +349,7 @@ void run_pipeline(ProcessManager & proc_manager,
     unsigned int clean_window_ts = clean_window_s * global_timescale;
     run_windowcleaner(proc_manager, vready, clean_window_ts);
     run_windowcleaner(proc_manager, aready, clean_window_ts);
+    run_windowcleaner(proc_manager, cready, clean_window_ts);
   }
 
   /* run decoder */
@@ -345,7 +357,7 @@ void run_pipeline(ProcessManager & proc_manager,
     /* create a tmp directory for decoder to output raw media chunks */
     fs::create_directories(output_path / "tmp" / "raw");
 
-    run_decoder(proc_manager, output_path, channel_name, channel_config);
+    run_decoder(proc_manager, output_path, channel_name, captions, channel_config);
   }
 }
 

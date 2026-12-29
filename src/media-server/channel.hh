@@ -48,6 +48,9 @@ public:
   mmap_t adata(const AudioFormat & format, const uint64_t ts) const;
   const std::map<AudioFormat, mmap_t> & adata(const uint64_t ts) const;
 
+  /* closed captions of the video chunk; nullopt if there are none */
+  std::optional<std::string> captions(const uint64_t ts) const;
+
   unsigned int timescale() const { return timescale_; }
   unsigned int vduration() const { return vduration_; }
   unsigned int aduration() const { return aduration_; }
@@ -88,6 +91,7 @@ private:
   std::map<uint64_t, std::map<VideoFormat, mmap_t>> vdata_ {};
   std::map<uint64_t, std::map<VideoFormat, double>> vssim_ {};
   std::map<uint64_t, std::map<AudioFormat, mmap_t>> adata_ {};
+  std::map<uint64_t, std::string> captions_ {};
 
   unsigned int timescale_ {};
   unsigned int vduration_ {};
@@ -128,6 +132,9 @@ private:
 
   void do_read_ssim(const fs::path & filepath, const VideoFormat & vf);
   void load_ssim_files(Inotify & inotify);
+
+  void do_read_captions(const fs::path & filepath);
+  void load_caption_files(Inotify & inotify);
 
   void update_vready_frontier(const uint64_t vts);
   void update_aready_frontier(const uint64_t ats);
