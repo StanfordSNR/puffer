@@ -1190,6 +1190,7 @@ public:
     /* field's moment has passed -> ignore */
     if ( diff > 0 ) {
       cerr << "Warning, ignoring field whose timestamp has already passed (diff = " << diff / double( frame_interval_ ) << " frames).\n";
+      writer.decode_captions( field.cc_data ); /* captions must not lose any bytes */
       return;
     }
 
@@ -1660,6 +1661,7 @@ public:
       /* initialize audio and video outputs with earliest video field as first timestamp */
       if ( not outputs_initialized ) {
         if ( decoded_fields.front().top_field != y4m_writer.next_field_is_top() ) {
+          y4m_writer.decode_captions( decoded_fields.front().cc_data );
           decoded_fields.pop();
           continue;
         }
@@ -1677,6 +1679,7 @@ public:
         /* need to reinitialize inner timestamps */
         print_exception( "video output", e );
         resync();
+        y4m_writer.decode_captions( decoded_fields.front().cc_data );
       }
       decoded_fields.pop();
     }
