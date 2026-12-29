@@ -484,7 +484,12 @@ body {
   padding: 5px 14px;
 }
 
-.player-links a:hover {
+/* underline the text but not the icon */
+.player-links > a:hover {
+  text-decoration: none;
+}
+
+.player-links > a:hover span {
   text-decoration: underline;
 }
 
