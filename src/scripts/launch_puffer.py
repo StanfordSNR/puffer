@@ -1,22 +1,28 @@
 #!/usr/bin/env python3
 
-"""Relaunch all of Puffer, in order: forwarders on tv-nuc, file receivers on
-puffer, pipelines on the transcoders, then the media servers on puffer.
+"""Stop or relaunch all of Puffer: forwarders on tv-nuc, file receivers on
+puffer, pipelines on the transcoders, and the media servers on puffer.
 
 Run on puffer:
-    ./relaunch_puffer.py                 # full restart, users get the stream
-    ./relaunch_puffer.py --maintenance   # users get the maintenance message
-    ./relaunch_puffer.py --no-servers    # media servers left down entirely
-    ./relaunch_puffer.py --dry-run       # print every command, run nothing
+    ./launch_puffer.py --maintenance   # stop everything; viewers get the
+                                       # maintenance message
+    ./launch_puffer.py --relaunch      # restart everything; viewers get the
+                                       # maintenance message until it is ready
 
-Every command is echoed before it runs. Each component is started in the
-screen session it normally lives in, so `screen -r <name>` still works.
+Add --dry-run to print every command without running any.
+
+Every command is echoed before it runs. Each component runs in the screen
+session it normally lives in, so `screen -r <name>` still works. Stopping a
+component leaves its session open at a shell prompt.
 """
 
 import argparse
+import os
 import subprocess
 import sys
 import time
+
+import yaml
 
 SRC = '/home/puffer/puffer/src'
 MEDIA_DIR = '/dev/shm/media'
@@ -42,8 +48,6 @@ GROUPS = [
      'receiver_screen': 'file-receiver4', 'port': 61004,
      'staging': MEDIA_DIR + '/tmp4/'},
 ]
-
-TOTAL_CHANNELS = sum(len(g['channels']) for g in GROUPS)
 
 DRY_RUN = False
 
@@ -71,13 +75,15 @@ def run(host, script, check=True, quiet=False):
     return proc.stdout.strip()
 
 
-def wait_for(host, command, ok, goal, timeout=60, stop_reason=None):
+def wait_for(host, command, ok, goal, timeout=60, stop_reason=None,
+             required=True):
     """Re-run command once a second until ok(its integer output) holds.
 
     Replaces sleeping a fixed time and hoping: this returns as soon as the
     thing is actually up, and still fails loudly if it never comes up.
     stop_reason() returns why waiting is pointless, so that a process that
-    has already died is reported as that, not as a timeout."""
+    has already died is reported as that, not as a timeout. If the goal is not
+    required, a timeout only prints a warning."""
     label = host.split('.')[0] if host else 'puffer'
     print('    {}$ {}'.format(label, command))
     print('      polling until {} (timeout {} s)'.format(goal, timeout))
@@ -100,8 +106,12 @@ def wait_for(host, command, ok, goal, timeout=60, stop_reason=None):
                      .format(goal, value, reason))
 
         if time.time() >= deadline:
-            sys.exit('timed out after {} s waiting for {} (last: {})'
-                     .format(timeout, goal, value))
+            message = ('timed out after {} s waiting for {} (last: {})'
+                       .format(timeout, goal, value))
+            if required:
+                sys.exit(message)
+            print('  WARNING: ' + message)
+            return value
 
         waited = int(time.time() - start)
         if waited - reported >= 15:
@@ -112,7 +122,7 @@ def wait_for(host, command, ok, goal, timeout=60, stop_reason=None):
 
 def screen_tail(session, lines=12):
     """The last output in a screen session, to show why something there died."""
-    path = '/tmp/relaunch_{}.scroll'.format(session)
+    path = '/tmp/launch_{}.scroll'.format(session)
     run(None, 'screen -S {} -X hardcopy -h {} >/dev/null 2>&1 || true'
         .format(session, path), quiet=True)
     out = run(None, "grep -v '^$' {} 2>/dev/null | tail -{} || true"
@@ -176,24 +186,47 @@ def check_settings():
               .format(name, ' '.join(channels), host, port))
 
 
-def stop_everything():
-    """Stop every component. The [x] brackets keep pkill from matching the
-    ssh command line that carries the pkill itself."""
-    print('\n== stopping media servers and file receivers on puffer ==')
-    run(None, 'pkill -f "[r]un_servers" ; pkill -f "[f]ile_receiver" ; true')
+# Processes are matched by exact name (pkill -x) rather than by command line
+# (pkill -f), which would also kill, e.g., an editor open on run_pipeline.cc.
+# The kernel truncates process names to 15 characters.
+def process_name(program):
+    return program[:15]
 
+
+def stop_media_servers():
+    """Stop the media servers or maintenance servers, whichever are running."""
+    print('\n== stopping media servers on puffer ==')
+    run(None, 'pkill -x run_servers ; true')
+
+    # the next servers share the same ports, so these must be gone first
+    names = ['run_servers', 'ws_media_server', 'maintenance_server']
+    wait_for(None, 'pgrep -cx "{}" || true'
+             .format('|'.join(process_name(n) for n in names)),
+             lambda v: v == 0, 'every media server to exit')
+
+
+def stop_media():
+    """Stop everything that produces media, from the pipelines to receivers."""
     print('\n== stopping pipelines on the transcoders ==')
     for group in GROUPS:
-        run(group['host'], 'pkill -INT -f "[r]un_pipeline" ; sleep 3 ; '
-                           'pkill -f "[r]un_pipeline" ; true')
+        run(group['host'], 'pkill -INT -x run_pipeline ; true')
+    for group in GROUPS:
+        # binaries must not be rebuilt while anything here still runs them
+        wait_for(group['host'],
+                 'pgrep -cx "run_pipeline|notifier|decoder" || true',
+                 lambda v: v == 0, 'the pipeline to exit')
 
     # killing the script is enough: udp_to_tcp exits with its parent
     print('\n== stopping forwarders on {} =='.format(FORWARDER_HOST))
-    run(FORWARDER_HOST, 'pkill -f "[r]un_udp_to_tcp" ; sleep 2 ; '
-                        'pkill -f "[u]dp_to_tcp" ; true')
-
-    wait_for(FORWARDER_HOST, 'pgrep -cf "[u]dp_to_tcp" || true',
+    run(FORWARDER_HOST, 'pkill -f "python3 .*[r]un_udp_to_tcp" ; sleep 2 ; '
+                        'pkill -x udp_to_tcp ; true')
+    wait_for(FORWARDER_HOST, 'pgrep -cx udp_to_tcp || true',
              lambda v: v == 0, 'every forwarder to exit', timeout=30)
+
+    print('\n== stopping file receivers on puffer ==')
+    run(None, 'pkill -x file_receiver ; true')
+    wait_for(None, 'pgrep -cx file_receiver || true',
+             lambda v: v == 0, 'every file receiver to exit', timeout=30)
 
 
 def start_receivers():
@@ -247,19 +280,37 @@ def verify_decoders():
     for group in GROUPS:
         want = len(group['channels'])
         name = group['host'].split('.')[0]
-        n = wait_for(group['host'], 'pgrep -cf "[a]tsc/decoder" || true',
+        n = wait_for(group['host'], 'pgrep -cx decoder || true',
                      lambda v, w=want: v == w,
                      '{} decoders on {}'.format(want, name))
         print('  -> {}: {}/{} decoder(s)'.format(name, n, want))
 
 
+def load_settings():
+    # read it here rather than through run(), which returns nothing on a dry run
+    with open(SRC + '/settings.yml') as f:
+        return yaml.safe_load(f)
+
+
 def expected_server_count():
     """How many media servers settings.yml asks for."""
-    # read it here rather than through run(), which reports nothing on a dry
-    # run and would make the dry run claim we expect zero servers
-    import yaml
-    with open(SRC + '/settings.yml') as f:
-        return sum(e['num_servers'] for e in yaml.safe_load(f)['experiments'])
+    return sum(e['num_servers'] for e in load_settings()['experiments'])
+
+
+def expected_media_dirs():
+    """The directories that a media server needs for every channel."""
+    configs = load_settings()['channel_configs']
+    dirs = []
+
+    for channel in (c for g in GROUPS for c in g['channels']):
+        formats = ['{}-{}'.format(resolution, crf)
+                   for resolution, crfs in configs[channel]['video'].items()
+                   for crf in crfs]
+        for name in (formats + [f + '-ssim' for f in formats]
+                     + configs[channel]['audio']):
+            dirs.append('{}/{}/ready/{}'.format(MEDIA_DIR, channel, name))
+
+    return dirs
 
 
 def start_media_servers(maintenance):
@@ -272,8 +323,7 @@ def start_media_servers(maintenance):
 
     name = 'maintenance_server' if maintenance else 'ws_media_server'
     want = expected_server_count()
-    pattern = '[{}]{}'.format(name[0], name[1:])
-    parent = 'pgrep -cf "[r]un_servers" || true'
+    parent = 'pgrep -cx run_servers || true'
 
     # run_servers must be up before its absence can mean anything
     wait_for(None, parent, lambda v: v >= 1, 'run_servers to start', timeout=60)
@@ -290,16 +340,18 @@ def start_media_servers(maintenance):
     # on startup if inotify instances run out, and run_servers keeps respawning
     # run_servers connects to the remote postgres and registers every
     # experiment before it forks a single server, so expect a long silence
-    wait_for(None, 'pgrep -cf "{}" || true'.format(pattern),
+    wait_for(None, 'pgrep -cx {} || true'.format(process_name(name)),
              lambda v: v == want, '{} {} processes'.format(want, name),
              timeout=300, stop_reason=parent_died)
 
     # and they must stay up: a crash-respawn loop holds the count but churns
     # the PIDs, which a count alone cannot see
-    first = run(None, 'pgrep -f "{}" | sort'.format(pattern), quiet=True)
+    pids = 'pgrep -x {} | sort'.format(process_name(name))
+    first = run(None, pids, quiet=True)
     print('  -> {} {} up; checking they are stable'.format(want, name))
-    time.sleep(5)
-    second = run(None, 'pgrep -f "{}" | sort'.format(pattern), quiet=True)
+    if not DRY_RUN:
+        time.sleep(5)
+    second = run(None, pids, quiet=True)
 
     if first != second:
         sys.exit('{} did not stay up: PIDs changed within 5 s. Last output in '
@@ -308,24 +360,50 @@ def start_media_servers(maintenance):
     print('  -> {} stable'.format(name))
 
 
-def verify_media_flowing():
-    """Media is flowing only if new files keep landing on puffer."""
-    # this proves the pipeline works; it says nothing about the media
-    # servers, which are checked separately in start_media_servers()
-    print('\n== verifying media is arriving on puffer ==')
-    count = 'find {} -type f | wc -l'.format(MEDIA_DIR)
+def wait_for_media():
+    """Wait until media has arrived in every format of every channel; returns
+    the channels that are still incomplete after a while.
 
-    before = int(run(None, count) or 0)
-    want = before + 50  # a single new file could be a leftover write
-    after = wait_for(None, count, lambda v: v >= want,
-                     '50+ new files under {}'.format(MEDIA_DIR))
-    print('  -> {} new files'.format(after - before))
+    A media server gives up on a channel for good if any of its directories
+    is missing on startup."""
+    print('\n== waiting for media to arrive on puffer ==')
+    dirs = expected_media_dirs()
 
-    channels = run(None, 'ls {} | grep -v tmp || true'.format(MEDIA_DIR)).split()
-    print('  -> channels: ' + ' '.join(channels))
-    if len(channels) != TOTAL_CHANNELS:
-        sys.exit('only {}/{} channels have a directory'
-                 .format(len(channels), TOTAL_CHANNELS))
+    # start_receivers() removed the old ones; captions are optional
+    wait_for(None, 'ls -d {}/*/ready/*/ 2>/dev/null | grep -vc captions || true'
+             .format(MEDIA_DIR), lambda v: v >= len(dirs),
+             '{} format directories'.format(len(dirs)), timeout=120,
+             required=False)
+    if DRY_RUN:
+        return []
+
+    missing = [d for d in dirs if not os.path.isdir(d)]
+    for d in missing:
+        print('  WARNING: missing ' + d)
+    return sorted({d.split('/')[-3] for d in missing})
+
+
+def enter_maintenance():
+    """Viewers first, so that they see the message while the rest stops."""
+    stop_media_servers()
+    start_media_servers(maintenance=True)
+    stop_media()
+
+
+def relaunch():
+    start_receivers()
+
+    started = 0
+    for group in GROUPS:
+        started = start_group(group, started)
+    verify_decoders()
+
+    incomplete = wait_for_media()
+
+    # only now, so that viewers go straight from the message to the video
+    stop_media_servers()
+    start_media_servers(maintenance=False)
+    return incomplete
 
 
 def main():
@@ -334,11 +412,11 @@ def main():
     parser = argparse.ArgumentParser(
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter)
-    group = parser.add_mutually_exclusive_group()
+    group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument('--maintenance', action='store_true',
-                       help='serve the maintenance message instead of video')
-    group.add_argument('--no-servers', action='store_true',
-                       help='do not start the media servers at all')
+                       help='stop everything and serve the maintenance message')
+    group.add_argument('--relaunch', action='store_true',
+                       help='restart everything and serve video')
     parser.add_argument('--dry-run', action='store_true',
                         help='print every command without running any')
     args = parser.parse_args()
@@ -347,33 +425,22 @@ def main():
     if DRY_RUN:
         print('DRY RUN: nothing below is executed')
 
-    check_settings()
+    if args.relaunch:
+        check_settings()  # before stopping anything
 
-    stop_everything()
-    start_receivers()
-
-    started = 0
-    for group in GROUPS:
-        started = start_group(group, started)
-
-    if not DRY_RUN:
-        verify_decoders()
-
-    if not args.no_servers:
-        start_media_servers(args.maintenance)
+    enter_maintenance()
+    incomplete = relaunch() if args.relaunch else []
 
     if DRY_RUN:
         print('\nDRY RUN complete.')
-        return
-
-    verify_media_flowing()
-
-    print('\nPuffer is up.')
-    if args.maintenance:
-        print('Viewers see the maintenance message; rerun without '
-              '--maintenance to serve video.')
-    elif args.no_servers:
-        print('Media servers are down; viewers cannot connect at all.')
+    elif args.maintenance:
+        print('\nPuffer is in maintenance mode, and everything else is '
+              'stopped.\nRun ./launch_puffer.py --relaunch when ready.')
+    elif incomplete:
+        sys.exit('\nPuffer is up, except for these channels: {}'
+                 .format(' '.join(incomplete)))
+    else:
+        print('\nPuffer is up.')
 
 
 if __name__ == '__main__':
