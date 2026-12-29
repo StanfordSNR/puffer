@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 
-"""Stop or relaunch all of Puffer: forwarders on tv-nuc, file receivers on
+"""Stop or restart all of Puffer: forwarders on tv-nuc, file receivers on
 puffer, pipelines on the transcoders, and the media servers on puffer.
 
 Run on puffer:
-    ./launch_puffer.py --maintenance   # stop everything; viewers get the
-                                       # maintenance message
-    ./launch_puffer.py --relaunch      # restart everything; viewers get the
-                                       # maintenance message until it is ready
+    ./launch_puffer.py --maintain   # stop everything; viewers get the
+                                    # maintenance message
+    ./launch_puffer.py --restart    # restart everything; viewers get the
+                                    # maintenance message until it is ready
 
 Add --dry-run to print every command without running any.
 
@@ -390,7 +390,7 @@ def enter_maintenance():
     stop_media()
 
 
-def relaunch():
+def restart():
     start_receivers()
 
     started = 0
@@ -413,9 +413,9 @@ def main():
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter)
     group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument('--maintenance', action='store_true',
+    group.add_argument('--maintain', action='store_true',
                        help='stop everything and serve the maintenance message')
-    group.add_argument('--relaunch', action='store_true',
+    group.add_argument('--restart', action='store_true',
                        help='restart everything and serve video')
     parser.add_argument('--dry-run', action='store_true',
                         help='print every command without running any')
@@ -425,17 +425,17 @@ def main():
     if DRY_RUN:
         print('DRY RUN: nothing below is executed')
 
-    if args.relaunch:
+    if args.restart:
         check_settings()  # before stopping anything
 
     enter_maintenance()
-    incomplete = relaunch() if args.relaunch else []
+    incomplete = restart() if args.restart else []
 
     if DRY_RUN:
         print('\nDRY RUN complete.')
-    elif args.maintenance:
+    elif args.maintain:
         print('\nPuffer is in maintenance mode, and everything else is '
-              'stopped.\nRun ./launch_puffer.py --relaunch when ready.')
+              'stopped.\nRun ./launch_puffer.py --restart when ready.')
     elif incomplete:
         sys.exit('\nPuffer is up, except for these channels: {}'
                  .format(' '.join(incomplete)))
