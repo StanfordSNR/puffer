@@ -442,21 +442,21 @@ body {
 }
 
 #contact-info.collapsing,
-#debug-info.collapsing {
+#playback-stats.collapsing {
   transition: none;
 }
 
-#debug-info table {
+#playback-stats table {
   width: 100%;
   font-size: 13px;
 }
 
-#debug-info th {
+#playback-stats th {
   color: #666666;
   font-weight: 400;
 }
 
-#debug-info td {
+#playback-stats td {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
@@ -509,14 +509,14 @@ body {
   font-size: 13px;
 }
 
-#debug-info {
+#playback-stats {
   margin: 6px 14px 4px;
   padding-top: 6px;
   border-top: 1px solid var(--line);
 }
 
-#debug-info th,
-#debug-info td {
+#playback-stats th,
+#playback-stats td {
   padding: 2px 0;
 }
 

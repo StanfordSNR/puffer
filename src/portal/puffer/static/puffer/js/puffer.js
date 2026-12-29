@@ -76,6 +76,36 @@ function concat_arraybuffers(arr, len) {
   return tmp.buffer;
 }
 
+/* Count the frames in a video chunk (fragmented MP4) by adding up the
+ * sample_count of its 'trun' boxes, which are in moof/traf */
+function count_video_frames(buffer) {
+  const MOOF = 0x6d6f6f66, TRAF = 0x74726166, TRUN = 0x7472756e;
+  const view = new DataView(buffer);
+
+  function count(pos, end) {
+    var frames = 0;
+
+    while (pos + 16 <= end) {
+      const size = view.getUint32(pos);
+      const type = view.getUint32(pos + 4);
+      if (size < 8) {
+        break;
+      }
+
+      if (type === MOOF || type === TRAF) {
+        frames += count(pos + 8, Math.min(pos + size, end));
+      } else if (type === TRUN) {
+        frames += view.getUint32(pos + 12);
+      }
+      pos += size;
+    }
+
+    return frames;
+  }
+
+  return count(0, buffer.byteLength);
+}
+
 /* Remove the cues that end before a time (in seconds) from a text track */
 function remove_cues_before(track, time) {
   if (!track || !track.cues) {
@@ -181,6 +211,7 @@ function AVSource(ws_client, server_init) {
   var curr_video_format = null;
   var curr_ssim = null;
   var curr_video_bitrate = null;  // kbps
+  var curr_video_fps = null;
   var partial_video_chunks = null;
 
   /* used by handleAudio */
@@ -328,16 +359,15 @@ function AVSource(ws_client, server_init) {
     /* Last fragment received */
     if (data.byteLength + metadata.byteOffset === metadata.totalByteLength) {
       /* assemble partial chunks into a complete chunk */
-      pending_video_chunks.push({
-        metadata: metadata,
-        data: concat_arraybuffers(partial_video_chunks,
-                                  metadata.totalByteLength)
-      });
+      const chunk = concat_arraybuffers(partial_video_chunks,
+                                        metadata.totalByteLength);
+      pending_video_chunks.push({metadata: metadata, data: chunk});
       partial_video_chunks = [];
 
       next_video_timestamp = metadata.timestamp + video_duration;
       curr_video_bitrate = 0.001 * 8 * metadata.totalByteLength /
                            (video_duration / timescale);
+      curr_video_fps = count_video_frames(chunk) / (video_duration / timescale);
 
       /* try updating vbuf */
       that.vbuf_update();
@@ -405,6 +435,11 @@ function AVSource(ws_client, server_init) {
 
   this.getVideoBitrate = function() {
     return curr_video_bitrate;
+  };
+
+  /* Get the frame rate of the last video chunk received */
+  this.getVideoFps = function() {
+    return curr_video_fps;
   };
 
   this.getAudioFormat = function() {
@@ -962,8 +997,60 @@ function WebSocketClient(session_key, username_in, settings_debug, port_in,
   }
   setInterval(check_conn_timeout, 1000);
 
-  /* update debug info every 500 ms */
-  function update_debug_info() {
+  /* recent counts of displayed frames: {time (in ms), frames} */
+  var frame_counts = [];
+
+  /* get the frame rate displayed over the last 2 seconds; null if unknown */
+  function get_displayed_fps() {
+    if (!video.getVideoPlaybackQuality) {
+      return null;
+    }
+
+    const quality = video.getVideoPlaybackQuality();
+    const now = {
+      time: performance.now(),
+      frames: quality.totalVideoFrames - quality.droppedVideoFrames
+    };
+
+    /* the browser counts from 0 again after a channel change */
+    if (frame_counts.length > 0 &&
+        now.frames < frame_counts[frame_counts.length - 1].frames) {
+      frame_counts = [];
+    }
+
+    frame_counts.push(now);
+    while (frame_counts.length > 1 && now.time - frame_counts[1].time >= 2000) {
+      frame_counts.shift();
+    }
+
+    const elapsed = now.time - frame_counts[0].time;
+    if (elapsed < 1000) {
+      return null;
+    }
+
+    return 1000 * (now.frames - frame_counts[0].frames) / elapsed;
+  }
+
+  function update_frame_rates() {
+    var received_fps = document.getElementById('video-received-fps');
+    var displayed_fps = document.getElementById('video-displayed-fps');
+
+    /* they are missing if the page is older than this script */
+    if (!received_fps || !displayed_fps) {
+      return;
+    }
+
+    const is_open = av_source && av_source.isOpen();
+    const received_val = is_open ? av_source.getVideoFps() : null;
+    const displayed_val = is_open ? get_displayed_fps() : null;
+
+    received_fps.innerHTML = received_val ? received_val.toFixed(2) : 'N/A';
+    displayed_fps.innerHTML =
+      displayed_val !== null ? displayed_val.toFixed(1) : 'N/A';
+  }
+
+  /* update playback stats every 500 ms */
+  function update_playback_stats() {
     if (fatal_error) {
       return;
     }
@@ -1000,6 +1087,8 @@ function WebSocketClient(session_key, username_in, settings_debug, port_in,
       video_ssim.innerHTML = na;
       video_bitrate.innerHTML = na;
     }
+
+    update_frame_rates();
   }
-  setInterval(update_debug_info, 500);
+  setInterval(update_playback_stats, 500);
 }
