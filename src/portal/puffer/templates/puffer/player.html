@@ -19,8 +19,8 @@
 
   <link rel="stylesheet" href="{% static 'puffer/dist/css/bootstrap.min.css' %}">
   <link rel="stylesheet" href="{% static 'puffer/css/fontawesome-7.3.0/css/all.min.css' %}">
-  <link rel="stylesheet" href="{% static 'puffer/css/common.css' %}">
-  <link rel="stylesheet" href="{% static 'puffer/css/player.css' %}">
+  <link rel="stylesheet" href="{% static 'puffer/css/common.css' %}?v=20261228">
+  <link rel="stylesheet" href="{% static 'puffer/css/player.css' %}?v=20261228">
   <title>Puffer</title>
   <link rel="icon" href="{% static 'puffer/dist/images/favicon.ico' %}">
 
@@ -88,7 +88,7 @@
               <span class="channel-station">KRON</span>
               <span class="channel-network">CW</span>
             </button>
-            <button type="button" name="abc" class="list-group-item list-group-item-action">
+            <button type="button" name="abc" class="unstable list-group-item list-group-item-action">
               <span class="channel-station">KGO</span>
               <span class="channel-network">ABC</span>
             </button>
@@ -124,7 +124,8 @@
       <div class="alert alert-warning" role="alert" id="announcement">
         {# leave empty to hide the announcement #}
         <div id="announcement-text">
-          The Puffer server is being rate-limited by the network switch. We're investigating why.
+          We’ve redesigned the player page! Please let us know
+          if it doesn't work for you.
         </div>
         <button type="button" class="close" data-dismiss="alert" aria-label="Close">
           <span aria-hidden="true">&times;</span>
@@ -172,7 +173,7 @@
   <script src="{% static 'puffer/dist/js/jquery-3.3.1.slim.min.js' %}"></script>
   <script src="{% static 'puffer/dist/js/bootstrap.bundle.min.js' %}"></script>
 
-  <script src="{% static 'puffer/js/player.js' %}"></script>
+  <script src="{% static 'puffer/js/player.js' %}?v=20261228"></script>
   {% if params_json %}
   <script type="text/javascript">
     init_player("{{ params_json|escapejs }}", "{{ csrf_token }}");
