@@ -17,7 +17,7 @@ using namespace std;
 using json = nlohmann::json;
 
 /* roll-up captions arrive two characters at a time; update them this often */
-static const uint64_t min_update_interval = 90000 / 2;
+static const uint64_t min_update_interval = 90000 / 10;
 
 /* erase captions if the service goes silent (47 CFR 15.119 suggests 16 s) */
 static const uint64_t silence_timeout = 16 * 90000;
