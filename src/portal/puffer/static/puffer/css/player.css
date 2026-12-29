@@ -295,20 +295,46 @@ body {
   }
 }
 
+/* channels are separate buttons when they are under the video */
 @media (max-width: 767px) {
-  #channel-list .list-group-item {
-    flex-direction: row;
+  #channel-list {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 12px;
+  }
+
+  #channel-list .list-group-item,
+  #channel-list .list-group-item + .list-group-item {
+    border: 1px solid var(--line);
+    border-radius: 8px;
     align-items: center;
-    justify-content: space-between;
-    min-height: 44px;
+    min-height: 56px;
+    padding: 6px 2px;
   }
 
-  .unstable .channel-network::before {
-    order: -2;
+  #channel-list .list-group-item.active {
+    border-color: var(--active);
+    box-shadow: none;
   }
 
+  .channel-station {
+    font-size: 16px;
+  }
+
+  .channel-network {
+    font-size: 13px;
+  }
+
+  /* only the icon fits */
   .unstable .channel-network::after {
-    order: -1;
+    display: none;
+  }
+}
+
+@media (min-width: 540px) and (max-width: 767px) {
+  #channel-list {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
   }
 }
 
@@ -598,46 +624,8 @@ button.key-hint:hover {
     padding-bottom: 20px;
   }
 
+  /* the channels are under the video, which leaves no space for shortcuts */
   .caption {
-    flex-wrap: wrap;
-    gap: 6px 16px;
-    height: auto;
-    padding: 3px 5px 8px;
-  }
-
-  #caption-hint {
-    margin-left: 0;
-  }
-}
-
-/* without a keyboard, show only the buttons, and make them easy to tap */
-@media (hover: none) and (pointer: coarse) {
-  .caption {
-    flex-wrap: nowrap;
-    gap: 8px;
-    height: auto;
-    margin-top: 0;
-    padding: 8px 0;
-  }
-
-  .caption > span,
-  .caption kbd {
     display: none;
-  }
-
-  button.key-hint {
-    flex: 1;
-    justify-content: center;
-    min-height: 44px;
-    margin: 0 !important;
-    border: 1px solid var(--line);
-    background-color: white;
-    color: var(--channel-text);
-    font-size: 15px;
-  }
-
-  button.key-hint[aria-pressed="true"] {
-    background-color: var(--active);
-    color: var(--active-text);
   }
 }
